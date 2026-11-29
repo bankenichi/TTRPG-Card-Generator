@@ -5,8 +5,6 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
-import copy
 
 import card_engine as engine
 
@@ -82,47 +80,41 @@ class GroupingContractTest(unittest.TestCase):
         result,_=self.generate([{'name':f'Enspelled Test Armor +{n}','entries':[f'Spell level {n}.']} for n in (1,2,3)])
         self.assertEqual(result['item_count'],3)
 
-    def test_original_split_function_is_unchanged(self):
-        text=Path(engine.__file__).read_text(encoding='utf-8');lines=text.splitlines(keepends=True)
-        node=next(n for n in ast.parse(text).body if isinstance(n,ast.FunctionDef) and n.name=='split_item_by_lines')
-        source=''.join(lines[node.lineno-1:node.end_lineno])
-        self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),'538d505c4ebb6e7d56ac23b10095d4da61a7a28d295c51e0c247a8edeaedbb43')
+    # Renderer tripwires. On 2026-11-29 the user approved replacing the old
+    # line-count splitter with the layout planner (card_layout.py), a 7px
+    # readable minimum and the parsing fixes listed in
+    # docs/reviews/2026-11-29-renderer-fixes.md. These hashes freeze that
+    # approved state: change them only together with a reviewed, measured
+    # change to the renderer.
+    def test_layout_planner_is_frozen(self):
+        text=Path(engine.__file__).with_name('card_layout.py').read_text(encoding='utf-8')
+        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'b4971b38aa2c5feab20c281b26965265514967f83954df1e27ed3d14af773eac')
 
-    def test_engine_is_frozen_with_only_approved_nightingale_exception(self):
+    def test_engine_is_frozen_outside_item_grouping(self):
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'d13630ea1f8abc3701fe78bd9ca1c256f1bb44313a137294297d1d23ab602b7b')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'25c0240928ff51f661443b41a025ecbb189b718369ecf8304f625928c7226384')
 
-    def test_layout_is_frozen_with_only_approved_nightingale_exception(self):
+    def test_card_assembly_is_frozen(self):
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    final_condensed_items = []\n')
         end=text.index('    html_content = [f',start)
-        self.assertEqual(hashlib.sha256(text[start:end].encode()).hexdigest(),'41ce0efea3360a6ecf2fe29834dea3f12e40b6fd0594d5be6c63f47f87145da4')
+        self.assertEqual(hashlib.sha256(text[start:end].encode()).hexdigest(),'37afad44583292c1adc16442e6d46e36f607255560bae1bd047f534952bce902')
 
-    def test_nightingale_column_correction_is_limited_to_exact_item_and_source(self):
-        name="Queen Ehlissa's Marvelous Nightingale"
-        columns=[['First column.'],[{'type':'nested_header','name':'Counterspell'},'Counterspell rule.',
-                 {'type':'nested_header','name':'Random Properties'},'Random properties rule.',
-                 {'type':'nested_header','name':'Destroying the Nightingale'},'Destroying rule.',
-                 {'type':'nested_header','name':'Ensemble Casting'},'Casting rule.']]
-        for title,source,corrected in [(name,'AU',True),(name,'TST',False),('Other Nightingale','AU',False)]:
-            with self.subTest(title=title,source=source),patch.object(engine,'split_item_by_lines',side_effect=lambda *a,**k:copy.deepcopy(columns)):
-                result,html=self.generate([{'name':title,'source':source,'entries':['Seed ' * 200]}])
-                self.assertEqual(result['card_count'],1)
-                left,right=html.split('<div style="flex: 1; min-width: 0;">')[1:]
-                self.assertEqual('Counterspell rule.' in left,corrected)
-                self.assertEqual('Counterspell rule.' in right,not corrected)
-                self.assertIn('Destroying rule.',right)
-                for rule in ('First column.','Counterspell rule.','Random properties rule.','Destroying rule.','Casting rule.'):
-                    self.assertEqual(html.count(rule),1)
+    def test_no_item_is_laid_out_by_name(self):
+        # The planner made the one hand-placed card (an AU item's columns) unnecessary.
+        for name in ('card_engine.py','card_layout.py'):
+            text=Path(engine.__file__).with_name(name).read_text(encoding='utf-8')
+            self.assertNotIn('Nightingale',text)
+            self.assertNotRegex(text,r"item\.get\('name'\)\s*==")
 
-    def test_original_text_measurement_helper_is_unchanged(self):
+    def test_tag_cleaning_is_frozen(self):
         text=Path(engine.__file__).with_name('parser_utils.py').read_text(encoding='utf-8')
         lines=text.splitlines(keepends=True)
         node=next(n for n in ast.parse(text).body if isinstance(n,ast.FunctionDef) and n.name=='clean_tags')
         source=''.join(lines[node.lineno-1:node.end_lineno])
-        self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),'3a416ebb3c318c75f2cc256d9e98d137f89e2fd9471239c3400eef3b2abacafe')
+        self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),'e28d51834ece23e07692cd6114838cea99a95c9654a8f53170260b6d5ea437f2')
 
     def test_different_attunement_is_not_discarded(self):
         result,html=self.generate([

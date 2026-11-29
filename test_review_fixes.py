@@ -213,17 +213,22 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertNotIn('True', speed)
         self.assertIn('Walking Speed', speed)
 
-    def test_split_tables_preserve_every_row_in_order(self):
+    def test_divided_tables_preserve_every_row_in_order(self):
+        import card_layout
         rows = [[str(i), 'Row ' + str(i) + ' long text ' * 15] for i in range(60)]
         table = {'type':'table','colLabels':['Number','Text'],'rows':rows}
-        chunks = engine.split_item_by_lines([table], target_lines=20, absolute_max=24)
-        actual = [row for chunk in chunks for entry in chunk if isinstance(entry,dict) and entry.get('type')=='table' for row in entry['rows']]
-        self.assertEqual(actual, rows)
+        plan = card_layout.plan_item({'name':'Rows','source':'TST'}, [table], [])
+        tables = [entry for card in plan.cards for entry in card if isinstance(entry,dict) and entry.get('type')=='table']
+        self.assertGreater(len(tables), 1)
+        self.assertEqual([row for part in tables for row in part['rows']], rows)
+        self.assertTrue(all(part['colLabels'] == ['Number','Text'] for part in tables))
 
     def test_split_paragraphs_keep_all_words_and_atomic_tags(self):
-        text = ' '.join(['word'+str(i) for i in range(300)]) + ' {@spell Fireball|PHB} end'
-        chunks = engine.split_item_by_lines(['Intro ' * 60, text], target_lines=12, absolute_max=15)
-        flattened = ' '.join(entry for chunk in chunks for entry in chunk)
+        import card_layout
+        text = ' '.join(['word'+str(i) for i in range(900)]) + ' {@spell Fireball|PHB} end'
+        plan = card_layout.plan_item({'name':'Words','source':'TST'}, ['Intro ' * 60, text], [])
+        flattened = ' '.join(entry for card in plan.cards for entry in card)
+        self.assertGreater(len(plan.cards), 1)
         self.assertEqual(flattened.split(), ('Intro ' * 60 + ' ' + text).split())
         self.assertIn('{@spell Fireball|PHB}', flattened)
 

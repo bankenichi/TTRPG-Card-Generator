@@ -3,7 +3,6 @@ import os
 import re
 import base64
 import copy
-import math
 
 # Import our separated Domain Parsers
 from parser_bastions import enrich_bastion
@@ -31,9 +30,9 @@ from icons import (
     resolve_divider_name
 )
 from parser_languages import enrich_language
+import card_layout
 from parser_utils import (
     clean_tags,
-    tokenize_text,
     SOURCE_PRIORITY_OVERRIDES,
     PRE_FILTER_HOOKS,
     NORMALIZE_TYPE_HOOKS,
@@ -332,6 +331,10 @@ def get_cell_text(cell):
                 return f"{r.get('number', 1)}d{r.get('faces', 6)}"
         if cell.get('type') == 'bonus':
             return f"+{cell.get('value', 0)}"
+        if cell.get('type') == 'bonusSpeed':
+            return f"+{cell['value']} ft." if cell.get('value') else "\u2014"
+        if 'special' in cell:
+            return clean_tags(str(cell['special']))
         if 'roll' in cell and isinstance(cell['roll'], dict):
             r = cell['roll']
             if 'exact' in r: return str(r['exact'])
@@ -340,6 +343,26 @@ def get_cell_text(cell):
             return clean_tags(str(cell['entry']))
 
     return clean_tags(str(cell))
+
+# Entries that name an option whose rules are printed elsewhere, and the key
+# holding that name. (An embedded 'statblock' or 'image' is left out: the stat
+# block is a card of its own, and cards carry no pictures.)
+REFERENCE_TYPES = {'refOptionalfeature': 'optionalfeature', 'refClassFeature': 'classFeature',
+                   'refSubclassFeature': 'subclassFeature', 'refFeat': 'feat'}
+_ABILITY_NAMES = {'str': 'Strength', 'dex': 'Dexterity', 'con': 'Constitution', 'int': 'Intelligence',
+                  'wis': 'Wisdom', 'cha': 'Charisma', 'spellcasting': 'spellcasting ability'}
+
+
+def _ability_formula(entry):
+    """abilityDc / abilityAttackMod entries carry a formula, not text."""
+    abilities = ' or '.join(_ABILITY_NAMES.get(str(a).lower(), str(a)) for a in entry.get('attributes', []))
+    modifier = f"your {abilities} modifier" if abilities else "your ability modifier"
+    if entry.get('type') == 'abilityDc':
+        return {'type': 'item', 'name': f"{entry.get('name', '')} save DC".strip(),
+                'entry': f"8 + your Proficiency Bonus + {modifier}"}
+    return {'type': 'item', 'name': f"{entry.get('name', '')} attack modifier".strip(),
+            'entry': f"your Proficiency Bonus + {modifier}"}
+
 
 def flatten_entries(entries, list_depth=0):
     flat = []
@@ -351,16 +374,27 @@ def flatten_entries(entries, list_depth=0):
             for it in entries['items']:
                 if isinstance(it, str): flat.append({'type': 'bulleted_string', 'entry': it, 'depth': list_depth})
                 elif isinstance(it, dict):
-                    if it.get('type') == 'item':
+                    if it.get('type') in ('item', 'itemSub', 'itemSpell'):
                         if it.get('name'): flat.append({'type': 'bulleted_header', 'name': it.get('name'), 'depth': list_depth})
                         if 'entry' in it: flat.extend(flatten_entries([it['entry']], list_depth + 1))
                         if 'entries' in it: flat.extend(flatten_entries(it['entries'], list_depth + 1))
                     else:
                         flat.extend(flatten_entries([it], list_depth + 1))
                 else: flat.append({'type': 'bulleted_string', 'entry': str(it), 'depth': list_depth})
+        elif entries.get('type') == 'tableGroup':
+            flat.extend(flatten_entries(entries.get('tables', []), list_depth))
+        elif entries.get('type') in ('abilityDc', 'abilityAttackMod'):
+            flat.append(_ability_formula(entries))
+        elif entries.get('type') in REFERENCE_TYPES:
+            # The referenced rules have their own card; keep the option's name.
+            name = str(entries.get(REFERENCE_TYPES[entries['type']], '')).split('|')[0].strip()
+            if name: flat.append({'type': 'bulleted_string', 'entry': name, 'depth': list_depth})
         elif 'entries' in entries and isinstance(entries['entries'], list):
             if 'name' in entries: flat.append({'type': 'nested_header', 'name': entries['name']})
             flat.extend(flatten_entries(entries['entries'], list_depth))
+            if entries.get('type') == 'quote' and entries.get('by'):
+                source = f", {entries['from']}" if entries.get('from') else ''
+                flat.extend(flatten_entries([f"\u2014 {entries['by']}{source}"], list_depth))
         else:
             flat.append(entries)
     else:
@@ -368,204 +402,31 @@ def flatten_entries(entries, list_depth=0):
         else: flat.append(entries)
     return flat
 
-def estimate_row_lines(row, col_widths, total_chars_per_line):
-    cells = row if isinstance(row, list) else row.get('row', []) if isinstance(row, dict) else [row]
-    if not cells: return 1
-    
-    max_lines = 1
-    for i, cell in enumerate(cells):
-        text_len = len(get_cell_text(cell))
-        width = col_widths[i] if i < len(col_widths) else (total_chars_per_line / len(cells))
-        lines = math.ceil(text_len / max(width, 1))
-        max_lines = max(max_lines, lines)
-        
-    return max_lines
-
-def get_table_col_widths(table_dict, total_chars_per_line):
-    rows = table_dict.get('rows', [])
-    labels = table_dict.get('colLabels', [])
-    
-    if not rows and not labels:
-        return []
-        
-    cols_count = max(len(labels), max((len(r if isinstance(r, list) else r.get('row', []) if isinstance(r, dict) else [r])) for r in rows) if rows else 0)
-    if cols_count == 0: return []
-
-    col_max_lengths = [0] * cols_count
-    
-    for i, label in enumerate(labels):
-        if i < cols_count: col_max_lengths[i] = max(col_max_lengths[i], len(get_cell_text(label)))
-        
-    for row in rows:
-        cells = row if isinstance(row, list) else row.get('row', []) if isinstance(row, dict) else [row]
-        for i, cell in enumerate(cells):
-            if i < cols_count: col_max_lengths[i] = max(col_max_lengths[i], len(get_cell_text(cell)))
-
-    total_len = sum(col_max_lengths)
-    if total_len == 0:
-        return [total_chars_per_line / cols_count] * cols_count
-        
-    return [max((l / total_len) * total_chars_per_line, 10) for l in col_max_lengths]
+RUN_IN_HEADINGS = True
 
 
-def estimate_lines(e, chars_per_line):
-    if isinstance(e, str): return len(clean_tags(e)) // chars_per_line + 1
-    if isinstance(e, dict):
-        t = e.get('type')
-        if t == 'table': 
-            col_widths = get_table_col_widths(e, chars_per_line)
-            return sum(estimate_row_lines(r, col_widths, chars_per_line) for r in e.get('rows', [])) + 3
-        if t in ('bulleted_string', 'indented_string'): return len(clean_tags(e.get('entry', ''))) // max((chars_per_line - 5), 10) + 1
-        if t in ('bulleted_header', 'nested_header'): return 1
-        if t == 'list': return sum((len(get_cell_text(i)) // max((chars_per_line - 5), 10) + 1) for i in e.get('items', [])) + 1
-        if 'entries' in e: return sum(estimate_lines(sub, chars_per_line) for sub in e['entries']) + 1
-    return 1
+def join_run_in_headings(flat_entries):
+    """Let a heading lead into the paragraph that follows it, on the same line.
 
-def split_item_by_lines(flat_entries, target_lines=38, absolute_max=46, chars_per_line=45):
-    chunks, current_chunk, current_lines = [], [], 0
-    queue = list(enumerate(flat_entries))
-    
-    while queue:
-        e_idx, e = queue.pop(0)
-        e_lines = estimate_lines(e, chars_per_line)
-        
-        remaining_lines = sum(estimate_lines(x[1], chars_per_line) for x in queue) + e_lines
-        
-        if remaining_lines <= 12 and (current_lines + remaining_lines) <= absolute_max:
-            current_chunk.append(e)
-            current_lines += e_lines
-            continue
-            
-        if isinstance(e, dict) and e.get('type') == 'table':
-            unbreakable = e.get('_unbreakable', False)
-
-            if current_chunk and isinstance(current_chunk[-1], dict) and current_chunk[-1].get('type') == 'table':
-                chunks.append(current_chunk)
-                current_chunk = []
-                current_lines = 0
-
-            rows = e.get('rows', [])
-            table_has_tags = '{@' in str(rows)
-            col_widths = get_table_col_widths(e, chars_per_line)
-            
-            if (len(rows) <= 5 and not table_has_tags) or unbreakable:
-                if current_lines + e_lines > target_lines and current_chunk:
-                    chunks.append(current_chunk)
-                    current_chunk = []
-                    current_lines = 0
-                current_chunk.append(e)
-                current_lines += e_lines
-            else:
-                current_table_rows, local_lines = [], 3
-                row_limit = 14 if current_lines >= 6 else 16
-                
-                for r_idx, row in enumerate(rows):
-                    r_lines = estimate_row_lines(row, col_widths, chars_per_line)
-                    remaining_rows = len(rows) - 1 - r_idx
-                    
-                    hit_hard_limit = (len(current_table_rows) >= row_limit)
-                    hit_line_limit = (current_lines + local_lines + r_lines > target_lines)
-                    
-                    if hit_hard_limit or hit_line_limit:
-                        if not hit_hard_limit and remaining_rows <= 2 and (current_lines + local_lines + r_lines + remaining_rows * 1.5) <= absolute_max:
-                            current_table_rows.append(row)
-                            local_lines += r_lines
-                        else:
-                            orphan_rows = [row]
-                            orphan_lines = r_lines
-                            
-                            if remaining_rows == 0 and len(current_table_rows) > 1:
-                                stolen_row = current_table_rows.pop()
-                                orphan_rows.insert(0, stolen_row)
-                                orphan_lines += estimate_row_lines(stolen_row, col_widths, chars_per_line)
-                                
-                            if current_table_rows:
-                                tp = copy.deepcopy(e)
-                                tp['rows'] = current_table_rows
-                                current_chunk.append(tp)
-                            
-                            if current_chunk:
-                                chunks.append(current_chunk)
-                                current_chunk = []
-                                current_lines = 0
-                                
-                            current_table_rows = orphan_rows
-                            local_lines = 3 + orphan_lines
-                            row_limit = 16 
-                    else:
-                        current_table_rows.append(row)
-                        local_lines += r_lines
-                        
-                if current_table_rows:
-                    tp = copy.deepcopy(e)
-                    tp['rows'] = current_table_rows
-                    current_chunk.append(tp)
-                    current_lines += local_lines
-                    
-                    if local_lines > 14:
-                        chunks.append(current_chunk)
-                        current_chunk = []
-                        current_lines = 0
-            continue
-            
+    Printed stat blocks set a trait's name and its rules as one paragraph. A
+    heading followed by anything else (a table, a list, another heading) keeps
+    its own line.
+    """
+    if not RUN_IN_HEADINGS:
+        return flat_entries
+    joined, index = [], 0
+    while index < len(flat_entries):
+        entry = flat_entries[index]
+        following = flat_entries[index + 1] if index + 1 < len(flat_entries) else None
+        if (isinstance(entry, dict) and entry.get('type') == 'nested_header' and clean_tags(entry.get('name', ''))
+                and isinstance(following, str) and clean_tags(following)):
+            joined.append({'type': 'run_in', 'name': entry['name'], 'entry': following})
+            index += 2
         else:
-            is_header = isinstance(e, dict) and e.get('type') in ('nested_header', 'bulleted_header')
-            force_split = False
-            if is_header and queue:
-                next_lines = estimate_lines(queue[0][1], chars_per_line)
-                if current_lines > (target_lines * 0.75) and (current_lines + e_lines + next_lines > target_lines): 
-                    force_split = True
-                    
-            last_h = len(current_chunk) > 0 and isinstance(current_chunk[-1], dict) and current_chunk[-1].get('type') in ('nested_header', 'bulleted_header')
-            
-            exceeds_target = (current_lines + e_lines > target_lines)
-            exceeds_abs = (current_lines + e_lines > absolute_max)
-            
-            if ((exceeds_target and current_lines >= (target_lines * 0.6)) or exceeds_abs or force_split) and current_chunk and not last_h:
-                space_left = target_lines - current_lines
-                
-                if isinstance(e, str) and space_left >= 3 and e_lines > space_left:
-                    tokens = tokenize_text(e)
-                    split_idx = int(len(tokens) * (space_left / e_lines))
-                    if 0 < split_idx < len(tokens):
-                        part1 = " ".join(tokens[:split_idx])
-                        part2 = " ".join(tokens[split_idx:])
-                        current_chunk.append(part1)
-                        chunks.append(current_chunk)
-                        current_chunk = []
-                        current_lines = 0
-                        queue.insert(0, (e_idx, part2))
-                        continue
-                        
-                elif isinstance(e, dict) and e.get('type') in ('bulleted_string', 'indented_string') and space_left >= 3 and e_lines > space_left:
-                    text = e.get('entry', '')
-                    tokens = tokenize_text(text)
-                    split_idx = int(len(tokens) * (space_left / e_lines))
-                    if 0 < split_idx < len(tokens):
-                        part1_text = " ".join(tokens[:split_idx])
-                        part2_text = " ".join(tokens[split_idx:])
-                        part1 = copy.deepcopy(e)
-                        part1['entry'] = part1_text
-                        part2 = copy.deepcopy(e)
-                        part2['type'] = 'indented_string' 
-                        part2['entry'] = part2_text
-                        current_chunk.append(part1)
-                        chunks.append(current_chunk)
-                        current_chunk = []
-                        current_lines = 0
-                        queue.insert(0, (e_idx, part2))
-                        continue
-                
-                chunks.append(current_chunk)
-                current_chunk = []
-                current_lines = 0
-                current_chunk.append(e); current_lines += e_lines
-            else:
-                current_chunk.append(e); current_lines += e_lines
-                
-    if current_chunk: chunks.append(current_chunk)
-    if not chunks: chunks.append([])
-    return chunks
+            joined.append(entry)
+            index += 1
+    return joined
+
 
 def get_table_metrics(flat_entries):
     max_cols, max_chars, max_cell, has_table = 0, 0, 0, False
@@ -593,6 +454,8 @@ def parse_entry_to_html(entry):
     elif isinstance(entry, dict):
         if entry.get('type') == 'nested_header':
             html += f'<div class="card-nested"><strong class="card-strong">{clean_tags(entry.get("name", ""))}:</strong></div>'
+        elif entry.get('type') == 'run_in':
+            html += f'<p><strong class="card-strong">{clean_tags(entry.get("name", ""))}:</strong> {clean_tags(entry.get("entry", ""))}</p>'
         elif entry.get('type') == 'bulleted_string':
             depth = entry.get('depth', 0)
             margin = depth * 1.2
@@ -602,12 +465,12 @@ def parse_entry_to_html(entry):
             margin = depth * 1.2
             name_raw = clean_tags(entry.get("name", "")).strip()
             while name_raw.endswith(':'): name_raw = name_raw[:-1].strip()
-            html += f'<div style="margin: 0.4em 0 0.2em {margin}em; display: flex;"><span style="margin-right: 0.4em;">•</span><div><strong class="card-strong">{name_raw}:</strong></div></div>'
+            html += f'<div style="margin: 0.4em 0 0.2em {margin}em; display: flex; break-after: avoid;"><span style="margin-right: 0.4em;">•</span><div><strong class="card-strong">{name_raw}:</strong></div></div>'
         elif entry.get('type') == 'indented_string':
             depth = entry.get('depth', 0)
             margin = 0.8 + (depth * 1.2)
             html += f'<div style="margin: 0 0 0.4em {margin}em;">{clean_tags(entry.get("entry", ""))}</div>'
-        elif entry.get('type') == 'item':
+        elif entry.get('type') in ('item', 'itemSub', 'itemSpell'):
             name_raw = clean_tags(entry.get('name', '')).strip()
             while name_raw.endswith(':'): name_raw = name_raw[:-1].strip()
             name_str = f'<strong class="card-strong">{name_raw}:</strong> ' if name_raw else ''
@@ -617,10 +480,11 @@ def parse_entry_to_html(entry):
                 for e in entry['entries']: e_html += parse_entry_to_html(e) if isinstance(e, dict) else f'<span>{clean_tags(e)} </span>'
             if name_str or e_html: html += f'<p>{name_str}{e_html}</p>'
         elif entry.get('type') == 'table':
-            name_raw = clean_tags(entry.get('name', '')).strip()
+            name_raw = clean_tags(entry.get('name') or entry.get('caption') or '').strip()
             if name_raw:
                 html += f'<div class="card-nested" style="margin-top: 6px;"><strong class="card-strong">{name_raw}</strong></div>'
-            html += '<div class="card-table-block"><table class="card-table">'
+            compact = ' compact' if entry.get('_compact') else ''
+            html += f'<div class="card-table-block"><table class="card-table{compact}">'
             cols = entry.get('colLabels', [])
             col_styles = entry.get('colStyles', [])
             if cols:
@@ -655,6 +519,25 @@ def parse_entry_to_html(entry):
     elif isinstance(entry, list):
         for e in entry: html += parse_entry_to_html(e)
     return html
+
+def footer_texts(item):
+    """The card footer's four texts: custom left/right, then cost and weight."""
+    renderer = FOOTER_RENDERERS.get(item.get('_data_type', '')) or FOOTER_RENDERERS.get('_items')
+    cost, weight = renderer(item) if renderer else ('', '')
+    return (clean_tags(item.get('custom_footer_left', '')), clean_tags(item.get('custom_footer_right', '')),
+            cost, weight)
+
+
+def footer_rows(item):
+    """Footer rows as the planner measures them: (texts, bottom margin in px)."""
+    custom_left, custom_right, cost, weight = footer_texts(item)
+    rows = []
+    if custom_left or custom_right:
+        rows.append(((custom_left, custom_right), 2.0))
+    if cost or weight:
+        rows.append(((str(cost), str(weight)), 0.0))
+    return rows
+
 
 def generate_html(payload, output_html_path=None):
     if output_html_path is None:
@@ -972,115 +855,18 @@ def generate_html(payload, output_html_path=None):
 
     final_condensed_items = []
     for item in condensed_items:
-        de = item.get('entries', [])
-        flat_de = flatten_entries(de)
-        
-        rendered_dummy = "".join(parse_entry_to_html(entry) for entry in flat_de)
-        txt_dummy = re.sub(r'<[^>]+>', '', rendered_dummy)
-        
-        max_cols, max_chars, max_cell, has_table = get_table_metrics(flat_de)
-        
-        is_stat_table = has_table and max_cols == 6 and max_chars < 150
-        is_wide_table = has_table and not is_stat_table and (max_cols >= 4 or (max_cols == 3 and max_cell > 60))
-        has_multiple_tables = sum(1 for x in flat_de if isinstance(x, dict) and x.get('type') == 'table') > 1
-        
-        force_portrait = any(isinstance(x, dict) and x.get('_force_portrait') for x in flat_de)
-        force_landscape = any(isinstance(x, dict) and x.get('_force_landscape') for x in flat_de)
-        
-        chars_per_line = 85 if (is_wide_table or force_landscape) and not force_portrait else 45
-        tl = sum(estimate_lines(x, chars_per_line) for x in flat_de)
-        
-        if force_landscape:
-            base_target = 32
-            base_max = 40
-            layout_type = 'landscape'
-            chunks_per_card = 1
-            chars_per_line = 85
-        elif force_portrait:
-            base_target = 48
-            base_max = 58
-            layout_type = 'portrait'
-            chunks_per_card = 1
-            chars_per_line = 45
-        elif is_wide_table:
-            base_target = 32
-            base_max = 40
-            layout_type = 'landscape'
-            chunks_per_card = 1
-            chars_per_line = 85
-        elif tl > 35 or has_multiple_tables or len(txt_dummy) > 750 or is_stat_table:
-            base_target = 30
-            base_max = 40
-            layout_type = 'landscape_two_col'
-            chunks_per_card = 2
-            chars_per_line = 45
-            tl = sum(estimate_lines(x, chars_per_line) for x in flat_de) 
-        else:
-            base_target = 48
-            base_max = 58
-            layout_type = 'portrait'
-            chunks_per_card = 1
-            chars_per_line = 45
-            
-        if layout_type == 'landscape' and item.get('_data_type') == 'monster':
-            base_target = 30
-            base_max = 40
-            layout_type = 'landscape_two_col'
-            chunks_per_card = 2
-            chars_per_line = 45
-            tl = sum(estimate_lines(x, chars_per_line) for x in flat_de)
-            
-        if item.get('custom_footer_left') or item.get('custom_footer_right'):
-            base_target -= 3
-            base_max -= 3
-            
-        if layout_type == 'landscape_two_col':
-            if tl > base_target * 2:
-                nc = int(tl / base_target) + 1
-                target_lines = (tl / nc) + 2
-                abs_max = base_max
-            else:
-                target_lines = max((tl / 2) + 2, 10)
-                abs_max = target_lines + 4
-            chunks = split_item_by_lines(flat_de, target_lines=target_lines, absolute_max=abs_max, chars_per_line=chars_per_line)
-        else:
-            if tl > base_target:
-                nc = int(tl / base_target) + 1
-                target_lines = (tl / nc) + 2
-            else:
-                target_lines = base_target
-            chunks = split_item_by_lines(flat_de, target_lines=target_lines, absolute_max=base_max, chars_per_line=chars_per_line)
-            
-        # This AU card's padded spell table makes the original column estimate
-        # too short. Move complete preceding sections into its spare first
-        # column; preserve one card, entry order, and every other item's split.
-        if (item.get('name') == "Queen Ehlissa's Marvelous Nightingale"
-                and item.get('source') == 'AU' and chunks_per_card == 2 and len(chunks) == 2):
-            boundary = next((i for i, entry in enumerate(chunks[1])
-                             if isinstance(entry, dict) and entry.get('type') == 'nested_header'
-                             and entry.get('name') == 'Destroying the Nightingale'), None)
-            if boundary is not None:
-                chunks[0].extend(chunks[1][:boundary])
-                chunks[1] = chunks[1][boundary:]
-
-        card_contents = []
-        if chunks_per_card == 2:
-            for i in range(0, len(chunks), 2):
-                card_contents.append(chunks[i:i+2])
-        else:
-            for chunk in chunks:
-                card_contents.append([chunk])
-                
-        for idx, content in enumerate(card_contents):
+        flat_de = join_run_in_headings(flatten_entries(item.get('entries', [])))
+        plan = card_layout.plan_item(item, flat_de, footer_rows(item))
+        for idx, content in enumerate(plan.cards):
             ic = copy.deepcopy(item)
-            if len(card_contents) > 1:
-                ic['name'] = f"{item.get('name', 'UNKNOWN')} {idx + 1}/{len(card_contents)}"
-            
-            ic['cols'] = content
-            ic['layout'] = 'landscape' if layout_type == 'landscape_two_col' else layout_type
-            ic['is_two_col_layout'] = (layout_type == 'landscape_two_col')
+            if len(plan.cards) > 1:
+                ic['name'] = f"{item.get('name', 'UNKNOWN')} {idx + 1}/{len(plan.cards)}"
+
+            ic['cols'] = [content]
+            ic['layout'] = plan.layout
+            ic['is_two_col_layout'] = plan.columns == 2
             final_condensed_items.append(ic)
-            
+
     condensed_items = final_condensed_items
 
     html_content = [f"""
@@ -1106,17 +892,20 @@ def generate_html(payload, output_html_path=None):
             .title-box {{ flex-grow: 1; min-width: 0; display: flex; flex-direction: column; }}
             .title {{ font-size: 12px; font-weight: bold; text-transform: uppercase; margin: 0; line-height: 1.1; color: var(--primary); word-wrap: break-word; }}
             .meta {{ display: flex; justify-content: space-between; font-size: 8px; font-weight: bold; margin-top: 4px; color: var(--primary); }}
+            .meta span {{ min-width: 0; overflow-wrap: anywhere; }}
             .content-inner {{ width: 100%; min-width: 0; height: max-content; overflow-wrap: anywhere; word-wrap: break-word; padding-bottom: 2px; }}
             .content-inner p {{ margin: 0 0 0.4em 0; color: #111111; break-inside: auto; overflow-wrap: anywhere; }}
             .card-list {{ margin: 0 0 0.4em 0; padding-left: 1.2em; color: #111111; }}
-            .card-nested {{ margin: 0 0 0.4em 0; color: #111111; }}
+            .card-nested {{ margin: 0 0 0.4em 0; color: #111111; break-after: avoid; }}
             .card-strong {{ color: var(--primary); }}
             
-            .card-table-block {{ display: block; width: 100%; max-width: 100%; break-inside: auto; }}
+            .card-table-block {{ display: block; width: 100%; max-width: 100%; break-inside: avoid; }}
             .card-table {{ border-color: var(--primary); color: #111111; width: 100%; table-layout: auto; border-collapse: collapse; margin-bottom: 0.4em; }}
             .card-table th, .card-table td {{ border-color: var(--primary); border: 1px solid; padding: 2px 4px; text-align: left; font-size: 0.9em !important; min-width: 0; max-width: 100%; word-wrap: break-word; white-space: normal; vertical-align: top; }}
             .card-table th {{ color: var(--primary); background-color: rgba(0,0,0,0.05); }}
+            .card-table.compact th, .card-table.compact td {{ padding-top: 1px; padding-bottom: 1px; }}
             .card-table tr {{ break-inside: avoid; page-break-inside: avoid; }}
+            .card-table thead {{ display: table-row-group; break-after: avoid; }}
             .card-table tbody tr:nth-child(even) {{ background-color: color-mix(in srgb, var(--primary) 10%, transparent); }}
             
             .auto-w {{ width: 1%; white-space: nowrap !important; }}
@@ -1139,21 +928,11 @@ def generate_html(payload, output_html_path=None):
             oc = item.get('layout', 'portrait')
             cols = item.get('cols', [item.get('entries', [])])
             
-            if len(cols) == 2:
-                rendered_1 = "".join(parse_entry_to_html(entry) for entry in cols[0])
-                rendered_2 = "".join(parse_entry_to_html(entry) for entry in cols[1])
-                
-                content_html = f'''
-                <div class="content-inner" style="display: flex; gap: 20px; width: 100%;">
-                    <div style="flex: 1; min-width: 0;">{rendered_1}</div>
-                    <div style="flex: 1; min-width: 0;">{rendered_2}</div>
-                </div>
-                '''
-            else:
-                rendered = "".join(parse_entry_to_html(entry) for entry in cols[0])
-                extra_style = "column-count: 2; column-gap: 20px;" if item.get('is_two_col_layout') else ""
-                content_html = f'<div class="content-inner" style="{extra_style}">{rendered}</div>'
-                
+            # The browser balances two-column cards itself; see card_layout.
+            rendered = "".join(parse_entry_to_html(entry) for entry in cols[0])
+            extra_style = "column-count: 2; column-gap: 20px;" if item.get('is_two_col_layout') else ""
+            content_html = f'<div class="content-inner" style="{extra_style}">{rendered}</div>'
+
             meta_left = item.get('meta_left', '')
             rarity_badge = item.get('rarity_badge', '')
             pc = item.get('primary_color', '#1B5E20')
@@ -1162,15 +941,8 @@ def generate_html(payload, output_html_path=None):
             page_str = f"p.{item.get('page', '')}" if item.get('page') else ""
             src_str = f"{item.get('source', 'UNK')} {page_str}".strip()
 
-            _dtype = item.get('_data_type', '')
-            _footer_renderer = FOOTER_RENDERERS.get(_dtype) or FOOTER_RENDERERS.get('_items')
-            cost_str, weight_str = ('', '')
-            if _footer_renderer:
-                cost_str, weight_str = _footer_renderer(item)
+            custom_footer_left, custom_footer_right, cost_str, weight_str = footer_texts(item)
 
-            custom_footer_left = clean_tags(item.get('custom_footer_left', ''))
-            custom_footer_right = clean_tags(item.get('custom_footer_right', ''))
-            
             footer_html = ""
             if custom_footer_left or custom_footer_right:
                 footer_html += f'<div style="display: flex; justify-content: space-between; width: 100%; margin-bottom: 2px;"><span>{custom_footer_left}</span><span>{custom_footer_right}</span></div>'
@@ -1270,9 +1042,9 @@ def generate_html(payload, output_html_path=None):
                         const ratio = (size - MIN_SIZE) / (11.5 - MIN_SIZE);
                         inner.style.setProperty('font-size', size + 'px', 'important');
                         inner.style.setProperty('line-height', (1.1 + ratio * 0.25).toFixed(2), 'important');
-                        if (footer) { footer.style.setProperty('font-size', Math.max(size * 0.70, 6) + 'px', 'important'); }
+                        if (footer) { footer.style.setProperty('font-size', Math.max(size * 0.70, 6.3) + 'px', 'important'); }
                         if (title) { title.style.setProperty('font-size', Math.max(size * 1.04, 7) + 'px', 'important'); title.style.setProperty('line-height', (0.95 + ratio * 0.15).toFixed(2), 'important'); }
-                        if (meta) { meta.style.setProperty('font-size', Math.max(size * 0.70, 6) + 'px', 'important'); meta.style.setProperty('margin-top', (ratio * 4).toFixed(1) + 'px', 'important'); }
+                        if (meta) { meta.style.setProperty('font-size', Math.max(size * 0.70, 6.3) + 'px', 'important'); meta.style.setProperty('margin-top', (ratio * 4).toFixed(1) + 'px', 'important'); }
                         if (icon) { icon.style.setProperty('width', Math.max(size * 2.9, 12) + 'px', 'important'); icon.style.setProperty('height', Math.max(size * 2.9, 12) + 'px', 'important'); }
                         if (header) { header.style.setProperty('gap', Math.max(size * 1.0, 2) + 'px', 'important'); header.style.setProperty('margin-bottom', (ratio * 2).toFixed(1) + 'px', 'important'); }
                         if (divider) { divider.style.setProperty('height', (3 + ratio * 7).toFixed(1) + 'px', 'important'); divider.style.setProperty('margin', (0.5 + ratio * 5.5).toFixed(1) + 'px auto', 'important'); }
