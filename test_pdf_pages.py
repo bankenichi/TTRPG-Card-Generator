@@ -203,7 +203,7 @@ class RealSheetTest(unittest.TestCase):
                      {'type': 'table', 'colLabels': ['Effect', 'Result'], 'rows': rows}]} for n in range(10)]
             (root / 'fixture.json').write_text(json.dumps({'item': items}), encoding='utf-8')
             generate_html({'datasets': [{'file': str(root / 'fixture.json')}]}, str(root / 'deck.html'))
-            result = pdf_export.render_pdf([root / 'deck.html'], root / 'deck.pdf', max_workers=1)
+            result = pdf_export.render_pdf([root / 'deck.html'], root / 'deck.pdf', max_workers=1, verify=True)
             reader = PdfReader(root / 'deck.pdf')
             self.assertEqual(len(reader.pages), 2)
             for page, record in zip(reader.pages, result['sheets']):

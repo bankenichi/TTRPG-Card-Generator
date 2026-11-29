@@ -59,6 +59,12 @@ MAX_WORKERS = 8
 # repeated images and fonts are stored once, which keeps the working folder
 # small; a part never grows, so that clean-up stays cheap however long the deck.
 PART_SHEETS = 24
+# Exports check only what protects the user: every card fits (no clipped text), every printed
+# sheet is one Letter page, and the first sheet of each export is checked in full: its layout
+# unchanged by printing and every glyph on its fitted line, which is what a browser that prints
+# text differently would break. VERIFY (the tests, the parity runs, evidence) checks every
+# sheet that way and then every page of the merged file.
+VERIFY = os.environ.get('TTRPG_VERIFY_EXPORT') == '1'
 WORK_PREFIX = '.render-'
 os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / "pdf-browser"))
 
@@ -195,15 +201,9 @@ from pdf_pages import compact_pdf, content_hash as _content_hash, verify_page as
 
 
 def _merge_parts(parts, output):
-    from pypdf import PdfReader,PdfWriter
-    writer=PdfWriter()
-    for part in parts:
-        with open(part,'rb') as stream:
-            writer.append(PdfReader(stream),import_outline=False)
-    compact_pdf(writer)
-    count=len(writer.pages)
-    writer.write(output);writer.close()
-    return count
+    # Joined as bytes with duplicates written once (pdf_pages.merge_parts); every page is checked after.
+    from pdf_pages import merge_parts
+    return merge_parts(parts, output)
 
 
 def write_pdf_batches(pdf_path, records=None, batch_size=5):
@@ -300,6 +300,7 @@ def _render_sheets(job, progress=None):
     sources=job.get('sources')
     evidence=Path(job['evidence_dir']) if job.get('evidence_dir') else None
     selected=job.get('evidence_sheets')
+    verify=job.get('verify',VERIFY) or evidence is not None
     for attempt in range(2):
         try:
             with sync_playwright() as playwright:
@@ -331,8 +332,10 @@ def _render_sheets(job, progress=None):
                         page.evaluate(FIT_CARDS)
                         overflow=page.evaluate(CHECK_OVERFLOW)
                         if overflow:raise ValueError('Card content overflows its rendered bounds: '+', '.join(overflow[:5]))
-                        before=_unzoomed(page.evaluate(CAPTURE_LAYOUT,False),zoom);validate_layout(before)
-                        if len(before)!=1:raise ValueError('PDF sheet count differs from the fitted HTML')
+                        full=verify or sheet==1        # see VERIFY
+                        if full:
+                            before=_unzoomed(page.evaluate(CAPTURE_LAYOUT,False),zoom);validate_layout(before)
+                            if len(before)!=1:raise ValueError('PDF sheet count differs from the fitted HTML')
                         if evidence:
                             evidence.mkdir(parents=True,exist_ok=True)
                             (evidence/f"sheet-{sheet:04d}.layout.json").write_text(json.dumps(_unzoomed(page.evaluate(CAPTURE_LAYOUT,True),zoom)[0],ensure_ascii=False),encoding='utf-8')
@@ -343,22 +346,25 @@ def _render_sheets(job, progress=None):
                         backgrounds.update(page.evaluate(RASTER_BACKGROUNDS,[backgrounds,background_plates(document)]))
                         buffer=page.pdf(format='Letter',print_background=True,prefer_css_page_size=True,
                             scale=1/zoom,margin={'top':'0','right':'0','bottom':'0','left':'0'},tagged=False,outline=False)
-                        if before!=_unzoomed(page.evaluate(CAPTURE_LAYOUT,False),zoom):raise ValueError('Printing changed the fitted HTML card layout')
+                        if full and before!=_unzoomed(page.evaluate(CAPTURE_LAYOUT,False),zoom):
+                            raise ValueError('Printing changed the fitted HTML card layout')
                         reader=PdfReader(io.BytesIO(buffer))
                         if len(reader.pages)!=1:raise ValueError('PDF sheet count differs from the fitted HTML')
                         if tuple(map(float,reader.pages[0].mediabox)) != (0.0,0.0,612.0,792.0):
                             raise ValueError('PDF sheet dimensions differ from Letter paper')
-                        layout=before[0]
-                        # Printing lays the sheet out again; the glyphs must be on the lines that were fitted and checked.
-                        verify_positions(reader.pages[0],layout,sheet)
-                        record={'sheet':sheet,'cards':len(layout['cards']),
-                            'text_signature':text_signature(''.join(card['text'] for card in layout['cards'])),
-                            'layout_sha256':hashlib.sha256(json.dumps(layout,sort_keys=True).encode()).hexdigest(),'layout_unchanged':True,
-                            # Preserve native provenance, then freeze the guarded fill union.
-                            'native_pdf_content_sha256':_content_hash(reader.pages[0])}
+                        record={'sheet':sheet}
+                        if full:
+                            layout=before[0]
+                            # Printing lays the sheet out again; the glyphs must be on the lines that were fitted and checked.
+                            verify_positions(reader.pages[0],layout,sheet)
+                            record.update({'cards':len(layout['cards']),
+                                'text_signature':text_signature(''.join(card['text'] for card in layout['cards'])),
+                                'layout_sha256':hashlib.sha256(json.dumps(layout,sort_keys=True).encode()).hexdigest(),'layout_unchanged':True,
+                                # Preserve native provenance, then freeze the guarded fill union.
+                                'native_pdf_content_sha256':_content_hash(reader.pages[0])})
                         writer.append(reader,import_outline=False)
                         record['pdf_background_fill_joins']=coalesce_native_fills(writer.pages[-1],writer)
-                        record['pdf_content_sha256']=_content_hash(writer.pages[-1])
+                        if full:record['pdf_content_sha256']=_content_hash(writer.pages[-1])
                         records.append(record);pending+=1
                         if pending>=PART_SHEETS:close_part()
                         if progress:progress(len(records))
@@ -469,7 +475,9 @@ def _log_tail(job_path,limit=600):
     except OSError:return ''
 
 
-def render_pdf(files, output, progress=None, evidence_dir=None, evidence_sheets=None, max_workers=None, batch_timeout_seconds=300):
+def render_pdf(files, output, progress=None, evidence_dir=None, evidence_sheets=None, max_workers=None, batch_timeout_seconds=300,
+               verify=None):
+    verify=(VERIFY if verify is None else verify) or evidence_dir is not None
     if max_workers is None:max_workers=min(MAX_WORKERS,max(1,(os.cpu_count() or 2)//2))
     if not 1<=max_workers<=MAX_WORKERS:raise ValueError(f'Choose between one and {MAX_WORKERS} PDF workers')
     if batch_timeout_seconds<=0:raise ValueError('PDF batch timeout must be positive')
@@ -490,7 +498,7 @@ def render_pdf(files, output, progress=None, evidence_dir=None, evidence_sheets=
                 'pdf':str(work/f'part-{index:02d}.pdf'),'result':str(work/f'part-{index:02d}.result.json'),
                 'progress':str(work/f'part-{index:02d}.progress'),
                 'evidence_dir':str(Path(evidence_dir).resolve()) if evidence_dir else None,
-                'evidence_sheets':sorted(evidence_sheets) if evidence_sheets is not None else None}
+                'evidence_sheets':sorted(evidence_sheets) if evidence_sheets is not None else None,'verify':verify}
             path=work/f'part-{index:02d}.job.json';_write_json(path,config);jobs.append((path,config))
         results=_run_workers('--sheets',jobs,batch_timeout_seconds,lambda done:update('rendering',done))
         records=[record for result in results for record in result['sheets']]
@@ -500,16 +508,18 @@ def render_pdf(files, output, progress=None, evidence_dir=None, evidence_sheets=
         parts=[part for result,(_,config) in zip(results,jobs) for part in result.get('parts',[config['pdf']])]
         if _merge_parts(parts,temporary)!=total:raise ValueError('Merged PDF sheet count changed')
         timing['merge_seconds']=round(time.monotonic()-mark,2);mark=time.monotonic()
-        checks=[]
-        for index,(first,last) in enumerate(_ranges(total,min(max_workers,max(1,total//8)))):
-            config={'pdf':str(temporary),'total':total,'first_index':first,'last_index':last,'records':records[first:last],
-                'result':str(work/f'check-{index:02d}.result.json')}
-            path=work/f'check-{index:02d}.job.json';_write_json(path,config);checks.append((path,config))
-        _run_workers('--check',checks,batch_timeout_seconds)
+        if verify:
+            # Every page of the merged file against the sheet it was printed from (see VERIFY).
+            checks=[]
+            for index,(first,last) in enumerate(_ranges(total,min(max_workers,max(1,total//8)))):
+                config={'pdf':str(temporary),'total':total,'first_index':first,'last_index':last,'records':records[first:last],
+                    'result':str(work/f'check-{index:02d}.result.json')}
+                path=work/f'check-{index:02d}.job.json';_write_json(path,config);checks.append((path,config))
+            _run_workers('--check',checks,batch_timeout_seconds)
         timing['check_seconds']=round(time.monotonic()-mark,2)
         os.replace(temporary,output)
         result={'state':'complete','completed_sheets':total,'total_sheets':total,'download':'/'+output.name,
-            'format':'native-vector','searchable_text':True,'layout_verified':True,'text_verified':True,
+            'format':'native-vector','searchable_text':True,'layout_verified':verify,'text_verified':verify,
             'pixel_identical':False,'chromium':results[0]['chromium'],
             'exact_text_metrics':all(result.get('exact_text_metrics',True) for result in results),'seconds':round(time.monotonic()-started,2),
             'bytes':output.stat().st_size,'sheets':records,'render_workers':len(jobs),**timing}

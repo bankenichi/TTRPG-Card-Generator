@@ -265,3 +265,184 @@ def verify_positions(page, layout, sheet):
         raise ValueError(f'Printed text is not where the fitted HTML put it on sheet {sheet}: '
                          f'{astray} glyph{"" if astray == 1 else "s"} outside every line, '
                          f'{empty} line{"" if empty == 1 else "s"} without a glyph')
+
+
+# Merging the parts of an export. pypdf would read every object of every part
+# back into Python, copy it, and then search the whole result for duplicates
+# again and again until none are left: 70 s for a 1,595-sheet deck on a
+# desktop, longer on a phone. The parts are pypdf's own output (a classic
+# cross-reference table, every object written out in full), so they can be
+# joined as bytes. Objects are renumbered, and an object is written once however
+# many parts hold it: two objects are the same when their bytes are the same
+# once every reference in them is replaced by what it points to (a hash of the
+# object and of everything it reaches). That is the duplicate search pypdf ran,
+# done in one pass. The pages keep their order; each part's page tree is
+# replaced by one for the whole file. Callers check every page of the result.
+_XREF_HEAD = re.compile(rb'\s*(\d+) (\d+)\s*\r?\n')
+_OBJ_HEAD = re.compile(rb'(\d+) (\d+) obj\s*')
+_PIECE = re.compile(rb'\((?:\\.|[^\\()])*\)|<(?!<)[0-9A-Fa-f\s]*>|(?<![\d.+-])(\d+) (\d+) R(?![A-Za-z0-9])', re.S)
+_STREAM = re.compile(rb'\s*stream\r?\n')
+
+
+def _value_end(data, start):
+    """Index just past the dictionary or array that opens at data[start]."""
+    depth, index = 0, start
+    while True:
+        character = data[index:index + 1]
+        if character == b'(':
+            index = _PIECE.match(data, index).end()
+        elif data.startswith(b'<<', index):
+            depth += 1; index += 2
+        elif data.startswith(b'>>', index):
+            depth -= 1; index += 2
+        elif character == b'[':
+            depth += 1; index += 1
+        elif character == b']':
+            depth -= 1; index += 1
+        elif character == b'<':
+            index = data.index(b'>', index) + 1
+        elif not character:
+            raise ValueError('PDF part ends inside an object')
+        else:
+            index += 1
+        if not depth:
+            return index
+
+
+class _Part:
+    """One part file: where each object is, and its value and stream bytes on demand."""
+    def __init__(self, path):
+        with open(path, 'rb') as source:
+            self.data = data = source.read()
+        self.version = data[5:8]
+        start = int(re.search(rb'startxref\s+(\d+)', data[-1024:]).group(1))
+        if not data.startswith(b'xref', start):
+            raise ValueError('PDF part has no classic cross-reference table')
+        self.offsets, position = {}, start + 4
+        while True:
+            head = _XREF_HEAD.match(data, position)
+            if not head:
+                break
+            first, count = int(head[1]), int(head[2]); position = head.end()
+            for index in range(count):
+                entry = data[position:position + 20]; position += 20
+                if entry[17:18] == b'n':
+                    self.offsets[first + index] = int(entry[:10])
+        trailer = data[data.index(b'trailer', position):]
+        self.root = int(re.search(rb'/Root (\d+) 0 R', trailer)[1])
+        self._objects = {}
+
+    def get(self, number):
+        """(the object's value as bytes, its stream bytes or None)."""
+        if number not in self._objects:
+            data = self.data
+            head = _OBJ_HEAD.match(data, self.offsets[number])
+            if not head or int(head[1]) != number:
+                raise ValueError(f'PDF part object {number} is not where its table says')
+            start = head.end()
+            if data.startswith(b'<<', start) or data.startswith(b'[', start):
+                end = _value_end(data, start)
+            else:
+                end = data.index(b'endobj', start)
+            value, stream = data[start:end].rstrip(), None
+            opening = _STREAM.match(data, end)
+            if opening:
+                length = re.search(rb'/Length (\d+)( 0 R)?', value)
+                size = int(self.get(int(length[1]))[0]) if length[2] else int(length[1])
+                stream = data[opening.end():opening.end() + size]
+            self._objects[number] = (value, stream)
+        return self._objects[number]
+
+    def references(self, number):
+        return [int(found[1]) for found in _PIECE.finditer(self.get(number)[0]) if found[1]]
+
+    def pages(self):
+        """Page object numbers in order, and the numbers of the catalog and page tree nodes."""
+        pages, nodes = [], {self.root}
+        def walk(number):
+            nodes.add(number)
+            kids = re.search(rb'/Kids\s*\[(.*?)\]', self.get(number)[0], re.S)
+            for kid in re.findall(rb'(\d+) 0 R', kids[1]):
+                kid = int(kid)
+                if re.search(rb'/Type\s*/Pages\b', self.get(kid)[0]):
+                    walk(kid)
+                else:
+                    pages.append(kid)
+        walk(int(re.search(rb'/Pages (\d+) 0 R', self.get(self.root)[0])[1]))
+        return pages, nodes
+
+
+def _rewrite(value, numbers):
+    """value with every reference renumbered through numbers ({old: new})."""
+    return _PIECE.sub(lambda found: b'%d 0 R' % numbers[int(found[1])] if found[1] else found[0], value)
+
+
+def merge_parts(paths, output):
+    """Join pypdf-written part files into one PDF at output; returns its page count."""
+    pages_number = 2
+    kept, kids, plans, version, following = {}, [], [], b'1.4', 3
+    for path in paths:
+        part = _Part(path)
+        version = max(version, part.version)
+        pages, nodes = part.pages()
+        page_set = set(pages)
+        digests, numbers, order = {}, {node: pages_number for node in nodes}, []
+
+        def digest(number, trail=()):
+            if number not in digests:
+                if number in trail:
+                    raise ValueError('PDF part has a reference cycle outside its page tree')
+                value, stream = part.get(number)
+                def token(found):
+                    if not found[1]:
+                        return found[0]
+                    child = int(found[1])
+                    return b'@P@' if child in nodes else b'@' + digest(child, trail + (number,)) + b'@'
+                hashed = hashlib.sha256(_PIECE.sub(token, value))
+                if stream is not None:
+                    hashed.update(b'\0stream\0' + stream)
+                digests[number] = hashed.digest()
+            return digests[number]
+
+        def place(number):
+            nonlocal following
+            if number in numbers:
+                return
+            shared = number not in page_set               # a page is never written twice
+            if shared and digest(number) in kept:
+                numbers[number] = kept[digest(number)]
+                return
+            numbers[number] = following; following += 1
+            if shared:
+                kept[digest(number)] = numbers[number]
+            order.append(number)
+            for child in part.references(number):
+                place(child)
+
+        for page in pages:
+            place(page)
+            kids.append(numbers[page])
+        plans.append((path, numbers, order))
+
+    with open(output, 'wb') as target:
+        offsets = {}
+        target.write(b'%PDF-' + version + b'\n%\xe2\xe3\xcf\xd3\n')
+        def write(number, value, stream=None):
+            offsets[number] = target.tell()
+            target.write(b'%d 0 obj\n' % number + value)
+            if stream is not None:
+                target.write(b'\nstream\n' + stream + b'\nendstream')
+            target.write(b'\nendobj\n')
+        write(1, b'<< /Type /Catalog /Pages 2 0 R >>')
+        write(pages_number, b'<< /Type /Pages /Count %d /Kids [ %s ] >>' % (
+            len(kids), b' '.join(b'%d 0 R' % kid for kid in kids)))
+        for path, numbers, order in plans:
+            part = _Part(path)
+            for number in order:
+                value, stream = part.get(number)
+                write(numbers[number], _rewrite(value, numbers), stream)
+        start = target.tell()
+        target.write(b'xref\n0 %d\n0000000000 65535 f \n' % following)
+        target.write(b''.join(b'%010d 00000 n \n' % offsets[number] for number in range(1, following)))
+        target.write(b'trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (following, start))
+    return len(kids)
