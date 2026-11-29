@@ -52,7 +52,11 @@ MEASURE = r"""() => [...document.querySelectorAll('.card')].map(card => {
     landscape: card.classList.contains('landscape'), mode: flex ? 'flex2' : multicol ? 'multicol' : 'single',
     font: parseFloat(style.fontSize), avail: round(wb.height), width: round(wb.width), used, overflow,
     chars: inner.innerText.replace(/\s+/g, ' ').length, tables: inner.querySelectorAll('table').length,
-    table_font: Math.min(...[...inner.querySelectorAll('td,th')].map(c => parseFloat(getComputedStyle(c).fontSize)), 999)};
+    table_font: Math.min(...[...inner.querySelectorAll('td,th')].map(c => parseFloat(getComputedStyle(c).fontSize)), 999),
+    title_font: parseFloat(getComputedStyle(card.querySelector('.title')).fontSize),
+    meta_font: parseFloat(getComputedStyle(card.querySelector('.meta')).fontSize),
+    footer_font: parseFloat(getComputedStyle(card.querySelector('.card-footer')).fontSize),
+    heading_font: Math.min(...[...inner.querySelectorAll('.card-strong')].map(c => parseFloat(getComputedStyle(c).fontSize)), 999)};
   card.style.transform = old; return result;
 })"""
 
@@ -161,6 +165,10 @@ def summarize(path):
         'font_px': dict(sorted(fonts.items())),
         'font_px_percentiles': percentiles([c['font'] for c in cards]),
         'font_px_mean': round(statistics.mean(c['font'] for c in cards), 3),
+        'smallest_px': {name: round(min([c[key] for c in cards if c.get(key, 999) < 900], default=0), 3)
+                        for name, key in (('body', 'font'), ('table cells', 'table_font'), ('headings in the text', 'heading_font'),
+                                          ('title', 'title_font'), ('type and source line', 'meta_font'),
+                                          ('footer', 'footer_font'))},
         'cards_below_6px': sum(c['font'] < 6 for c in cards),
         'cards_below_6.5px': sum(c['font'] < 6.5 for c in cards),
         'cards_below_7px': sum(c['font'] < 7 for c in cards),
