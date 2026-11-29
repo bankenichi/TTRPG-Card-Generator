@@ -26,7 +26,7 @@ def load_source_labels(data_root=None):
         for relative in read(folder/'index.json').get('toImport',[]):
             if not isinstance(relative,str):continue
             path=folder/relative
-            if not is_within(path,folder):raise ValueError('Source metadata path escapes its data tree')
+            if not is_within(path,folder):continue  # never read outside the tree; labels are cosmetic
             for source in read(path).get('_meta',{}).get('sources',[]):
                 code=str(source.get('json') or '')
                 if code:labels.setdefault(code.casefold(),{'code':code,'label':str(source.get('abbreviation') or code),'full':str(source.get('full') or code)})

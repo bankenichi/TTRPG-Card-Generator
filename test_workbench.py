@@ -106,6 +106,21 @@ class WorkbenchTest(unittest.TestCase):
         self.assertEqual(self.payload()['datasets'], [])
         self.assertTrue(self.page.locator('#generateBtn').is_disabled())
 
+    def test_phone_layout_shows_every_category_without_sideways_scrolling(self):
+        # Mobile WebViews hide scrollbars, so a sideways-scrolling strip hides categories.
+        catalog = json.loads((ROOT / 'datasets.json').read_text(encoding='utf-8'))
+        self.assertGreaterEqual(len(catalog), 17)
+        self.html = render_workbench(json.dumps(catalog), json.dumps({
+            'backgrounds': ['parchment-background.svg'], 'watermarks': ['watermark-emblem.svg'], 'cardBacks': ['card-back.svg']}))
+        self.open()
+        self.page.set_viewport_size({'width': 390, 'height': 844})
+        hidden = self.page.evaluate("""() => { const list = document.getElementById('category-list');
+            const box = list.getBoundingClientRect();
+            return [...list.querySelectorAll('.category-row')].filter(row => { const r = row.getBoundingClientRect();
+                return r.left < box.left - 1 || r.right > box.right + 1; }).map(row => row.textContent.trim()); }""")
+        self.assertEqual(hidden, [])
+        self.assertFalse(self.page.evaluate("(() => { const l = document.getElementById('category-list'); return l.scrollWidth > l.clientWidth + 1; })()"))
+
     def test_templates_phone_layout_and_keyboard_tabs(self):
         self.open()
         self.page.get_by_role('tab', name='Content', exact=True).focus()

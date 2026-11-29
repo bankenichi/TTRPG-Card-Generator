@@ -27,6 +27,14 @@ class SourceLabelTest(unittest.TestCase):
             self.assertIn(body,updated);self.assertIn('<script>if(a < b) run();</script>',updated)
             apply_source_labels(path,self.labels);self.assertEqual(path.read_text(encoding='utf-8'),updated)
 
+    def test_index_entries_outside_their_folder_are_skipped(self):
+        # Labels are cosmetic: one bad index path must not stop every deck from generating.
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);(root/'homebrew').mkdir();(root/'outside.json').write_text('{}',encoding='utf-8')
+            (root/'homebrew/good.json').write_text(json.dumps({'_meta':{'sources':[{'json':'HB','abbreviation':'HB','full':'Home Book'}]}}),encoding='utf-8')
+            (root/'homebrew/index.json').write_text(json.dumps({'toImport':['../outside.json','good.json']}),encoding='utf-8')
+            self.assertEqual(load_source_labels(root)['hb']['full'],'Home Book')
+
     def test_unknown_sources_remain_verbatim(self):
         with tempfile.TemporaryDirectory() as temp:
             path=Path(temp,'deck.html');html='<div class="meta"><span style="font-style: italic;">CUSTOM p.4</span></div>'
@@ -46,8 +54,9 @@ class SourceLabelTest(unittest.TestCase):
             (folder/'index.json').write_text(json.dumps({'toImport':['source.json']}),encoding='utf-8')
             (folder/'source.json').write_text(json.dumps({'_meta':{'sources':[{'json':'XUA2022ClericAndRevisedSpecies','abbreviation':'XUA22CRS','full':'Cleric and Revised Species'}]}}),encoding='utf-8')
             self.assertEqual(load_source_labels(root)['xua2022clericandrevisedspecies']['label'],'XUA22CRS')
+            (root/'outside.json').write_text(json.dumps({'_meta':{'sources':[{'json':'OUT','abbreviation':'OUT','full':'Outside'}]}}),encoding='utf-8')
             (folder/'index.json').write_text(json.dumps({'toImport':['../outside.json']}),encoding='utf-8')
-            with self.assertRaises(ValueError):load_source_labels(root)
+            self.assertNotIn('out',load_source_labels(root))
 
 
 if __name__=='__main__':unittest.main()
