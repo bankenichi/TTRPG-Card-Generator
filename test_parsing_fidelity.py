@@ -72,6 +72,15 @@ class TagTest(unittest.TestCase):
             '{@creature Witchlight Hand (Medium)|WBtW|Witchlight hand}': 'Witchlight hand',
         })
 
+    def test_book_reference_prints_only_its_display_text(self):
+        self.check({
+            'the {@book Random Individual Treasure|XDMG|3|Random Individual Treasure} table':
+                'the Random Individual Treasure table',
+            'issue the {@book Trade|XDMG|7|Trade} order': 'issue the Trade order',
+            "see the {@book Player's Handbook|PHB}": "see the Player's Handbook",
+            '{@book chapter 2|DMG|2}': 'chapter 2',
+        })
+
     def test_numbers_print_as_the_rules_print_them(self):
         self.check({
             '{@chance 50}': '50 percent',

@@ -6,7 +6,9 @@ def clean_tags(text):
     DROP_TAGS = {'note', '5etools', 'quickref'}
     TITLE_TAGS = {'spell', 'item', 'condition', 'disease', 'background', 'race', 'optfeature', 'class', 'subclass', 'deity'}
     # Where a tag keeps its display text when that is not the third part.
-    DISPLAY_PART = {'deity': 3, 'subclass': 4, 'classfeature': 5, 'subclassfeature': 7, 'adventure': 9}
+    # Book and adventure references carry none beyond their first part.
+    DISPLAY_PART = {'deity': 3, 'subclass': 4, 'classfeature': 5, 'subclassfeature': 7,
+                    'adventure': 9, 'book': 9}
     ABILITIES = {'str': 'Strength', 'dex': 'Dexterity', 'con': 'Constitution',
                  'int': 'Intelligence', 'wis': 'Wisdom', 'cha': 'Charisma'}
     ORDINALS = {'1': 'First ', '2': 'Second ', '3': 'Third ', '4': 'Fourth ', '5': 'Fifth '}
@@ -107,15 +109,6 @@ def clean_tags(text):
             if len(parts) > display and parts[display]:
                 return parts[display]
             return title_case(parts[0] if parts else "")
-
-        if tag_name == 'book':
-            book_name = parts[0] if len(parts) > 0 else ""
-            chapter = parts[2] if len(parts) > 2 and parts[2] else ""
-            section = parts[3] if len(parts) > 3 and parts[3] else ""
-            res = book_name
-            if chapter: res += f", Chapter {chapter}"
-            if section: res += f" ({section})"
-            return res
 
         if tag_name in LAST_PART_TAGS:
             for p in reversed(parts):

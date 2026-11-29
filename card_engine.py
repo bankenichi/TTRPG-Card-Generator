@@ -1019,7 +1019,8 @@ def generate_html(payload, output_html_path=None):
     html_content.append("""
         <script>
             window.onload = function() {
-                const VALID_SIZES = [11.5, 11.25, 11.0, 10.75, 10.5, 10.25, 10.0, 9.75, 9.5, 9.25, 9.0, 8.75, 8.5, 8.25, 8.0, 7.75, 7.5, 7.25, 7.0, 6.75, 6.5, 6.25, 6.0, 5.75, 5.5, 5.25, 5.0, 4.75, 4.5];
+                const MAX_BODY_SIZE = __MAX_BODY_SIZE__;
+                const VALID_SIZES = [11.5, 11.25, 11.0, 10.75, 10.5, 10.25, 10.0, 9.75, 9.5, 9.25, 9.0, 8.75, 8.5, 8.25, 8.0, 7.75, 7.5, 7.25, 7.0, 6.75, 6.5, 6.25, 6.0, 5.75, 5.5, 5.25, 5.0, 4.75, 4.5].filter(size => size <= MAX_BODY_SIZE);
                 const MIN_SIZE = VALID_SIZES[VALID_SIZES.length - 1]; 
                 document.querySelectorAll('.card').forEach(card => {
                     const wrapper = card.querySelector('.content-wrapper'), inner = card.querySelector('.content-inner'), header = card.querySelector('.header'), divider = card.querySelector('.header-divider'), title = card.querySelector('.title'), meta = card.querySelector('.meta'), icon = card.querySelector('.icon'), footer = card.querySelector('.card-footer');
@@ -1052,7 +1053,7 @@ def generate_html(payload, output_html_path=None):
                     for (let i = 0; i < VALID_SIZES.length; i++) { applySize(VALID_SIZES[i]); if (!isOverflowing()) break; }
                 });
             };
-        </script></body></html>""")
+        </script></body></html>""".replace('__MAX_BODY_SIZE__', str(card_layout.MAX_FONT)))
     
     with open(output_html_path, 'w', encoding='utf-8') as f: f.write("\n".join(html_content))
     

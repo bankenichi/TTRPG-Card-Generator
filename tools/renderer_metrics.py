@@ -5,6 +5,7 @@ PRINT_SHEET_CSS, the deck's fit script) and its CHECK_OVERFLOW definition.
 
     python tools/renderer_metrics.py measure <deck.html> <out.json> [--workers N] [--ideal] [--scale F]
     python tools/renderer_metrics.py summary <out.json> [<other.json> ...]
+    python tools/renderer_metrics.py orientation <out.json> [<other.json> ...]
 
 Per card it records the fitted body font, the height available to the content,
 the height each column actually uses, and whether the exporter would refuse it.
@@ -169,6 +170,10 @@ def summarize(path):
                         for name, key in (('body', 'font'), ('table cells', 'table_font'), ('headings in the text', 'heading_font'),
                                           ('title', 'title_font'), ('type and source line', 'meta_font'),
                                           ('footer', 'footer_font'))},
+        'largest_px': {name: round(max([c[key] for c in cards if c.get(key, 999) < 900], default=0), 3)
+                       for name, key in (('body', 'font'), ('table cells', 'table_font'), ('headings in the text', 'heading_font'),
+                                         ('title', 'title_font'), ('type and source line', 'meta_font'),
+                                         ('footer', 'footer_font'))},
         'cards_below_6px': sum(c['font'] < 6 for c in cards),
         'cards_below_6.5px': sum(c['font'] < 6.5 for c in cards),
         'cards_below_7px': sum(c['font'] < 7 for c in cards),
@@ -194,6 +199,28 @@ def summarize(path):
     return report
 
 
+def orientation(path):
+    """Card counts and fitted sizes per orientation, and the largest landscape cards."""
+    data = json.loads(Path(path).read_text(encoding='utf-8'))
+    cards = data['cards']
+    kinds = {'portrait': [c for c in cards if not c['landscape']],
+             'landscape, two columns': [c for c in cards if c['landscape'] and len(c['used']) == 2],
+             'landscape, one column': [c for c in cards if c['landscape'] and len(c['used']) == 1]}
+    report = {'cards': len(cards), 'sheets': data['sheets']}
+    for name, group in kinds.items():
+        fonts = [c['font'] for c in group]
+        report[name] = {'cards': len(group), 'mean_px': round(statistics.mean(fonts), 2) if fonts else None,
+                        **percentiles(fonts, (5, 25, 50, 75, 95)),
+                        '7-7.75px': sum(f < 8 for f in fonts), '8-8.25px': sum(8 <= f < 8.5 for f in fonts),
+                        '8.5-9.75px': sum(8.5 <= f < 10 for f in fonts), '10px or more': sum(f >= 10 for f in fonts)}
+    landscape = sorted((c for c in cards if c['landscape']), key=lambda c: -c['font'])
+    split = [c for c in landscape if re.search(r' \d+/\d+$', c['title'])]
+    report['landscape cards at 10px or more'] = sum(c['font'] >= 10 for c in landscape)
+    report['of those, parts of a split item'] = sum(c['font'] >= 10 for c in split)
+    report['largest landscape cards'] = [[c['title'], c['font']] for c in landscape[:12]]
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -202,7 +229,12 @@ def main():
     m.add_argument('--workers', type=int, default=6); m.add_argument('--ideal', action='store_true')
     m.add_argument('--scale', type=float, default=300 / 96, help='Device scale factor; the exporter prints at 300/96')
     s = sub.add_parser('summary'); s.add_argument('reports', type=Path, nargs='+')
+    o = sub.add_parser('orientation'); o.add_argument('reports', type=Path, nargs='+')
     args = parser.parse_args()
+    if args.command == 'orientation':
+        for path in args.reports:
+            print(path); print(json.dumps(orientation(path), indent=1))
+        return
     if args.command == 'measure':
         measure(args.deck, args.out, args.workers, args.ideal, args.scale)
     else:

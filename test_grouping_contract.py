@@ -88,13 +88,13 @@ class GroupingContractTest(unittest.TestCase):
     # change to the renderer.
     def test_layout_planner_is_frozen(self):
         text=Path(engine.__file__).with_name('card_layout.py').read_text(encoding='utf-8')
-        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'b4971b38aa2c5feab20c281b26965265514967f83954df1e27ed3d14af773eac')
+        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'329a66886d2b1bcfd5b53c77efbf228334e032402fcfb422e5857d254eae036c')
 
     def test_engine_is_frozen_outside_item_grouping(self):
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'25c0240928ff51f661443b41a025ecbb189b718369ecf8304f625928c7226384')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'8c68ffb4e568721f603b835c3eb3d620891c5a5f91522864f19ac4c498c853d8')
 
     def test_card_assembly_is_frozen(self):
         text=Path(engine.__file__).read_text(encoding='utf-8')
@@ -114,7 +114,7 @@ class GroupingContractTest(unittest.TestCase):
         lines=text.splitlines(keepends=True)
         node=next(n for n in ast.parse(text).body if isinstance(n,ast.FunctionDef) and n.name=='clean_tags')
         source=''.join(lines[node.lineno-1:node.end_lineno])
-        self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),'e28d51834ece23e07692cd6114838cea99a95c9654a8f53170260b6d5ea437f2')
+        self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),'19d6f0293fb6ec12d3e07ac3040e649e64da974abee212ac601f3558c6806437')
 
     def test_different_attunement_is_not_discarded(self):
         result,html=self.generate([

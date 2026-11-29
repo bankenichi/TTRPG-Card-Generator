@@ -87,7 +87,7 @@ class TextMeasurementTest(unittest.TestCase):
 
 class PlannerTest(unittest.TestCase):
     def test_short_rules_take_one_portrait_card_and_long_rules_two_columns(self):
-        short, long = plan([SENTENCE * 3]), plan([SENTENCE * 2] * 6)
+        short, long = plan([SENTENCE * 3]), plan([SENTENCE * 2] * 7)
         self.assertEqual((short.layout, short.columns, len(short.cards)), ('portrait', 1, 1))
         self.assertEqual((long.layout, long.columns), ('landscape', 2))
 
@@ -149,6 +149,100 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual((forced.layout, forced.columns), ('landscape', 1))
 
 
+class OrientationTest(unittest.TestCase):
+    """Portrait first: landscape only when portrait cannot do the job."""
+    STATS = {'type': 'table', 'colLabels': ['', '', 'MOD', 'SAVE'],
+             'colStyles': ['auto-w text-right border-0', 'auto-w text-left border-0',
+                           'auto-w text-center border-0', 'auto-w text-center border-0'],
+             'rows': [[name, '10', '+0', '+0'] for name in ('STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA')],
+             '_unbreakable': True}
+    WIDE_TABLE = {'type': 'table', 'colLabels': ['Horn', 'Berserkers', 'Requirement', 'Rarity'],
+                  'rows': [['Silver', '2', 'None', 'Rare'], ['Brass', '3', 'Proficiency with all Simple weapons', 'Rare'],
+                           ['Bronze', '4', 'Training with all Medium armor', 'Very Rare'],
+                           ['Iron', '5', 'Proficiency with all Martial weapons', 'Legendary']]}
+
+    def stat_block(self, actions):
+        lines = [{'type': 'item', 'name': name, 'entry': value} for name, value in
+                 (('Armor Class', '12'), ('Hit Points', '22 (4d8 + 4)'), ('Speed', '30 ft.'), ('Initiative', '+1'))]
+        return lines + [self.STATS, {'type': 'item', 'name': 'Senses', 'entry': 'Passive Perception 10'}] + [
+            {'type': 'entries', 'name': f'Action {n}', 'entries': [SENTENCE * 2]} for n in range(actions)]
+
+    def measure(self, entries, **item):
+        flat = engine.join_run_in_headings(engine.flatten_entries(entries))
+        frame = layout.frame_for(dict({'name': 'Test Item', 'source': 'TST'}, **item), [])
+        return [layout.Content([layout.make_block(entry) for entry in flat]) for _ in range(3)], frame
+
+    def fewest_cards(self, entries, **item):
+        """Fewest cards any layout needs at the readable size, per layout that holds the item."""
+        contents, frame = self.measure(entries, **item)
+        counts = {}
+        for content, (kind, columns) in zip(contents, (layout.PORTRAIT, layout.TWO_COLUMN, layout.WIDE)):
+            cards, fits, width_fits = layout.cards_needed(content, frame, kind, columns, layout.READABLE_FONT)
+            if fits and width_fits:
+                counts[(kind, columns)] = cards
+        return min(counts.values()), counts
+
+    def test_stat_block_that_fits_portrait_at_the_standard_size_is_portrait(self):
+        planned = plan(self.stat_block(1), _data_type='monster')
+        self.assertEqual((planned.layout, len(planned.cards)), ('portrait', 1))
+        self.assertGreaterEqual(planned.fonts()[0], layout.PORTRAIT_FONT)
+
+    def test_small_many_column_table_is_portrait_when_it_fits_there(self):
+        table = {'type': 'table', 'colLabels': ['Name', 'Damage', 'Weight', 'Cost'],
+                 'rows': [['Arrow', '1d6 piercing', '1/20 lb.', '5 cp']]}
+        planned = plan(['Ammunition for a bow.', table])
+        self.assertEqual((planned.layout, len(planned.cards)), ('portrait', 1))
+
+    def test_table_too_wide_for_the_portrait_column_goes_landscape(self):
+        table = {'type': 'table', 'colLabels': ['Level'] + [f'Slot {n}' for n in range(1, 7)],
+                 'rows': [[str(level)] + ['Abcdefgh'] * 6 for level in range(1, 5)]}
+        planned = plan(['Spell slots by level.', table])
+        self.assertEqual((planned.layout, planned.columns, len(planned.cards)), ('landscape', 1, 1))
+
+    def test_long_rules_go_landscape_only_when_that_prints_larger(self):
+        entries = [SENTENCE * 2] * 6
+        planned = plan(entries)
+        (content, other, _), frame = self.measure(entries)
+        sizes = layout.font_sizes()
+        portrait = layout.best_font(content, frame, 'portrait', 1, 1, sizes)
+        landscape = layout.best_font(other, frame, 'landscape', 2, 1, sizes)
+        self.assertLess(portrait, layout.PORTRAIT_FONT)
+        self.assertEqual(planned.layout, 'landscape' if landscape >= portrait else 'portrait')
+        self.assertEqual(planned.fonts()[0], max(portrait, landscape))
+
+    def test_no_item_gets_more_cards_than_the_best_layout_needs(self):
+        fixtures = [([SENTENCE * 9, self.WIDE_TABLE, SENTENCE * 5], {}),
+                    (self.stat_block(7), {'_data_type': 'monster'}),
+                    ([SENTENCE * 3] * 14, {}),
+                    ([SENTENCE * 4, self.WIDE_TABLE, SENTENCE * 4, dict(self.WIDE_TABLE), SENTENCE * 4], {})]
+        for entries, item in fixtures:
+            fewest, counts = self.fewest_cards(entries, **item)
+            planned = plan(entries, **item)
+            self.assertEqual(len(planned.cards), fewest, (counts, planned.layout, planned.columns))
+
+    def test_split_item_is_portrait_when_its_parts_fit_at_the_standard_size(self):
+        entries = self.stat_block(5)
+        fewest, _ = self.fewest_cards(entries, _data_type='monster')
+        self.assertGreater(fewest, 1)
+        (content, _, _), frame = self.measure(entries, _data_type='monster')
+        self.assertTrue(layout.fits_cards(content, frame, 'portrait', 1, layout.PORTRAIT_FONT, fewest))
+        planned = plan(entries, _data_type='monster')
+        self.assertEqual((planned.layout, len(planned.cards)), ('portrait', fewest))
+
+    def test_forced_orientation_still_wins(self):
+        self.assertEqual(plan([dict(self.STATS, _force_landscape=True)]).layout, 'landscape')
+        self.assertEqual(plan([dict(self.WIDE_TABLE, _force_portrait=True), SENTENCE * 12]).layout, 'portrait')
+
+    def test_whole_tables_are_shared_out_as_evenly_as_they_fit(self):
+        table = {'type': 'table', 'colLabels': ['d6', 'Weather'],
+                 'rows': [[str(n), 'A change in the wind and rain.'] for n in range(1, 7)]}
+        planned = plan([SENTENCE * 3] + [dict(table, caption=name) for name in ('Rain', 'Heat', 'Wind', 'Tides', 'Fog', 'Snow')])
+        self.assertGreater(len(planned.cards), 1)
+        tables = [[e for e in card if isinstance(e, dict) and e.get('type') == 'table'] for card in planned.cards]
+        self.assertLessEqual(max(map(len, tables)) - min(map(len, tables)), 1, [len(t) for t in tables])
+        self.assertTrue(all(len(table['rows']) == 6 for card in tables for table in card))
+
+
 class TableTest(unittest.TestCase):
     LABELS = ['d20', 'Result']
 
@@ -201,7 +295,7 @@ class TableTest(unittest.TestCase):
 
 class EngineOutputTest(unittest.TestCase):
     def test_two_column_cards_are_balanced_by_the_browser(self):
-        result, document = generate([SENTENCE * 2] * 6)
+        result, document = generate([SENTENCE * 2] * 7)
         self.assertEqual(result['card_count'], 1)
         card = cards(document)[0]
         self.assertIn('class="card landscape"', card)
@@ -225,6 +319,23 @@ class EngineOutputTest(unittest.TestCase):
         self.assertIn('<p><strong class="card-strong">Amphibious:</strong> It breathes air and water.</p>', document)
         self.assertIn('<div class="card-nested"><strong class="card-strong">Loot:</strong></div>', document)
         self.assertRegex(document, r'\.card-nested \{[^}]*break-after: avoid')
+
+    def test_body_size_has_one_ceiling_shared_with_the_fit_script(self):
+        _, document = generate(['Text.'])
+        self.assertEqual(layout.MAX_FONT, 10.0)
+        self.assertEqual(layout.font_sizes()[0], layout.MAX_FONT)
+        self.assertEqual(plan(['Text.']).fonts()[0], layout.MAX_FONT)
+        self.assertIn(f'const MAX_BODY_SIZE = {layout.MAX_FONT};', document)
+        self.assertIn('.filter(size => size <= MAX_BODY_SIZE);', document)
+
+    def test_title_and_spacing_keep_their_ratios_under_the_ceiling(self):
+        # The fit script scales title, spacing and divider between 4.5px and
+        # 11.5px body text; the ceiling stops the body, not those ratios.
+        _, document = generate(['Text.'])
+        self.assertIn('const ratio = (size - MIN_SIZE) / (11.5 - MIN_SIZE);', document)
+        self.assertIn("title.style.setProperty('font-size', Math.max(size * 1.04, 7) + 'px', 'important');", document)
+        self.assertEqual((layout.shrink_ratio(4.5), layout.shrink_ratio(11.5)), (0.0, 1.0))
+        self.assertAlmostEqual(layout.line_height(10.0), round(1.1 + 5.5 / 7 * 0.25, 2) * 10.0)
 
     def test_small_print_stays_within_a_tenth_of_the_readable_size(self):
         _, document = generate(['Text.'])

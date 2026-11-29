@@ -27,7 +27,12 @@ import font_metrics
 from parser_utils import clean_tags
 
 # --- Sizes shared with the fit script in card_engine.py -------------------
-MAX_FONT = 11.5
+# Largest body text. A card with little text stops growing here and leaves
+# the rest of the card empty, rather than filling it with oversized type.
+MAX_FONT = 10.0
+# The fit script scales line spacing, title, icon and divider between these
+# two body sizes. They anchor those ratios and are not limits themselves.
+SCALE_SMALLEST, SCALE_LARGEST = 4.5, 11.5
 # Smallest body text the planner will ask for: 7 CSS px prints at 5.25 pt
 # (x-height about 1 mm). Items that cannot fit at this size are split over
 # more cards. Table cells are set at 90% of the body size.
@@ -61,7 +66,7 @@ def font_sizes(smallest=READABLE_FONT):
 
 
 def shrink_ratio(size):
-    return (size - EMERGENCY_FONT) / (MAX_FONT - EMERGENCY_FONT)
+    return (size - SCALE_SMALLEST) / (SCALE_LARGEST - SCALE_SMALLEST)
 
 
 def line_height(size):
@@ -675,25 +680,36 @@ WHOLE_BLOCK_REACH = 0.15
 
 
 def _even_points(atoms, limit, columns, cards, reach=WHOLE_BLOCK_REACH):
-    """Card starts that give every card the same amount of content, if that fits."""
+    """Card starts that share the content out as evenly as whole blocks allow, or None."""
     total, running = [], 0.0
     for height, gap, *_ in atoms:
         total.append(running)  # content above this atom
         running += height + gap
     inside = reach * running / cards  # cost of ending a card mid-paragraph
-    points, last = [], 0
-    for card in range(1, cards):
-        target = running * card / cards
-        legal = [index for index in range(last + 1, len(atoms)) if atoms[index][2] == CARD_BREAK]
-        if not legal:
-            return None
-        last = min(legal, key=lambda index: abs(total[index] - target) + (inside if atoms[index][4] else 0.0))
-        points.append(last)
-    for start, end in zip([0] + points, points + [len(atoms)]):
+    breaks = [index for index in range(1, len(atoms)) if atoms[index][2] == CARD_BREAK]
+    budget = [400]  # packing attempts; unbreakable tables can make the even point impossible
+
+    def holds(start, end):
+        budget[0] -= 1
         starts, fits = pack(atoms[start:end], limit, columns)
-        if not fits or len(starts) > columns:
-            return None
-    return points
+        return fits and len(starts) <= columns
+
+    def place(card, last):
+        if card == cards:
+            return [] if holds(last, len(atoms)) else None
+        target = running * card / cards
+        ranked = sorted((index for index in breaks if index > last),
+                        key=lambda index: abs(total[index] - target) + (inside if atoms[index][4] else 0.0))
+        for index in ranked[:8]:
+            if budget[0] <= 0:
+                return None
+            if holds(last, index):
+                rest = place(card + 1, index)
+                if rest is not None:
+                    return [index] + rest
+        return None
+
+    return place(1, 0)
 
 
 def _split_points(atoms, limit, columns, cards):
@@ -799,52 +815,98 @@ def divide(blocks, atoms, points, width, size, sentence=True):
     return [card for card in cards if card]
 
 
-# An item takes a portrait card when it fits one at this size or larger;
-# longer rules read better as two short-lined columns on a landscape card.
+# The standard size. An item is a portrait card when it fits portrait at this
+# size or larger in as few cards as any layout needs. Landscape is for items
+# that cannot: longer rules, which then read in two short-lined columns, and
+# tables too wide for the portrait column.
 PORTRAIT_FONT = 8.5
 PORTRAIT, TWO_COLUMN, WIDE = ('portrait', 1), ('landscape', 2), ('landscape', 1)
 # Set to a list to record (item name, Plan) for every planned item.
 plan_log = None
 
 
-def _layout_options(item, entries, content, frame):
-    """Layouts to consider, most preferred first, and whether the first is mandatory."""
+def _layout_rules(item, entries, content):
+    """(layout the data insists on or None, whether one long-lined column is an option)."""
     from card_engine import get_table_metrics
     columns, characters, widest_cell, has_table = get_table_metrics(entries)
     flags = [entry for entry in entries if isinstance(entry, dict)]
     stat_table = has_table and columns == 6 and characters < 150
     wide_table = has_table and not stat_table and (columns >= 4 or (columns == 3 and widest_cell > 60))
-    tables = sum(1 for block in content.blocks if block.kind == 'table')
+    forced = None
     if any(entry.get('_force_landscape') for entry in flags):
-        return [WIDE, PORTRAIT], True
-    if any(entry.get('_force_portrait') for entry in flags):
-        return [PORTRAIT, WIDE], True
-    if wide_table and item.get('_data_type') != 'monster':
-        return [WIDE, PORTRAIT], True
-    if wide_table or tables > 1 or stat_table:
-        return [TWO_COLUMN, PORTRAIT, WIDE], False
-    if fits_cards(content, frame, 'portrait', 1, PORTRAIT_FONT, 1):
-        return [PORTRAIT], True
-    return [TWO_COLUMN, PORTRAIT, WIDE], False
+        forced = WIDE
+    elif any(entry.get('_force_portrait') for entry in flags):
+        forced = PORTRAIT
+    # A monster's ability table has four narrow columns; it is not a wide table.
+    return forced, has_table, wide_table and item.get('_data_type') != 'monster'
 
 
-def _choose(content, frame, options, mandatory, floor):
-    """The first layout that fits in the fewest cards: (fits, cards, layout, columns).
+def _choose(content, frame, rules, sizes):
+    """Pick the layout: (everything fits, cards, layout, columns).
 
+    1. Fewest cards at the readable size wins.
+    2. Among those, portrait wins if it fits at the standard size.
+    3. Otherwise the layout that prints largest; two columns on a tie.
     A layout too narrow for a table ranks below one that is only too short:
     a tall table can be tightened or divided, a wide one cannot be narrowed.
     """
+    forced, has_table, wide_option = rules
+    floor = sizes[-1]
+    results = {}
+
+    def measure(option):
+        if option not in results:
+            cards, fits, width_fits = cards_needed(content, frame, option[0], option[1], floor)
+            results[option] = (width_fits and fits, width_fits, cards)
+        return results[option]
+
+    if forced is not None and measure(forced)[0]:
+        return (True, measure(forced)[2]) + forced
+    options = [TWO_COLUMN, PORTRAIT] + ([WIDE] if wide_option or forced == WIDE else [])
+    for option in options:
+        measure(option)
+    if has_table and not any(results[option][0] for option in options):
+        # One wide column may hold whole a table the narrower columns cannot.
+        options.append(WIDE)
+        measure(WIDE)
+    fitting = [option for option in options if results[option][0]]
+    if not fitting:
+        return None  # a table is too tall or too wide everywhere: see _fit_tables
+    fewest = min(results[option][2] for option in fitting)
+    fitting = [option for option in fitting if results[option][2] == fewest]
+    if PORTRAIT in fitting and (len(fitting) == 1 or fits_cards(content, frame, 'portrait', 1, PORTRAIT_FONT, fewest)):
+        return (True, fewest) + PORTRAIT
+    if len(fitting) > 1:
+        fonts = {option: best_font(content, frame, option[0], option[1], fewest, sizes) or floor for option in fitting}
+        largest = max(fonts.values())
+        fitting = [option for option in fitting if fonts[option] == largest]
+    return (True, fewest) + fitting[0]
+
+
+def _fit_tables(entries, frame, forced, sizes):
+    """Lay out an item whose tables no layout holds whole.
+
+    Every layout is tried on its own copy: the tables too tall for a column
+    first get tighter rows, and only if that is not enough are they divided,
+    each part repeating the column headers. Returns (content, fits, cards,
+    layout, columns) for the layout that keeps tables whole if any does, then
+    needs the fewest cards, then prints largest.
+    """
+    floor = sizes[-1]
     best = None
-    for position, (layout, columns) in enumerate(options):
-        if position and best[0] == (True, True) and (mandatory or best[1] == 1):
-            break  # the preferred layout already works
-        if (layout, columns) == WIDE and best is not None and best[0][0]:
-            break  # one long-lined column is only for tables too wide for anything else
-        cards, fits, width_fits = cards_needed(content, frame, layout, columns, floor)
-        candidate = ((width_fits, fits), cards, layout, columns)
-        if best is None or (candidate[0], -candidate[1]) > (best[0], -best[1]):
-            best = candidate
-    return (best[0] == (True, True),) + best[1:]
+    for option in (TWO_COLUMN, PORTRAIT, WIDE):
+        content = Content([make_block(entry) for entry in entries])
+        width, limit = column_width(*option), frame.usable(option[0], floor, True)
+        content.tighten_tables(width, floor, limit)
+        cards, fits, width_fits = cards_needed(content, frame, option[0], option[1], floor)
+        whole = fits and width_fits
+        if not whole and content.divide_tables(width, floor, limit):
+            cards, fits, width_fits = cards_needed(content, frame, option[0], option[1], floor)
+        font = best_font(content, frame, option[0], option[1], cards, sizes) or 0.0
+        key = (width_fits, fits, whole, option == forced, -cards, font)
+        if best is None or key > best[0]:
+            best = (key, content, fits and width_fits, cards) + option
+    return best[1:]
 
 
 def plan_item(item, entries, footer_rows, readable=None):
@@ -853,17 +915,12 @@ def plan_item(item, entries, footer_rows, readable=None):
     floor = sizes[-1]
     content = Content([make_block(entry) for entry in entries])
     frame = frame_for(item, footer_rows)
-    options, mandatory = _layout_options(item, entries, content, frame)
-    fits, cards, layout, columns = _choose(content, frame, options, mandatory, floor)
-    if not fits and content.tighten_tables(column_width(layout, columns), floor, frame.usable(layout, floor, True)):
-        # A table too tall for one column at the readable size first loses
-        # some row padding, which keeps most 20-level class tables whole.
-        fits, cards, layout, columns = _choose(content, frame, options, mandatory, floor)
-    if not fits and content.divide_tables(column_width(layout, columns), floor, frame.usable(layout, floor, True)):
-        # Only a table that still cannot fit one column is divided; each
-        # part repeats the column headers.
-        cards, fits, width_fits = cards_needed(content, frame, layout, columns, floor)
-        fits = fits and width_fits
+    rules = _layout_rules(item, entries, content)
+    choice = _choose(content, frame, rules, sizes)
+    if choice is None:
+        content, fits, cards, layout, columns = _fit_tables(entries, frame, rules[0], sizes)
+    else:
+        fits, cards, layout, columns = choice
     if cards == 1:
         plan = Plan(layout, columns, [[block.entry for block in content.blocks]], None, frame)
     else:
