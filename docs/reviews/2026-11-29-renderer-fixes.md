@@ -363,11 +363,12 @@ then hold little each and are fitted large. Confusion misses one portrait
 card by 3px, inside the planner's 4% margin. Control Weather has three tables
 that stay whole, so its cards cannot be evened out.
 
-Experiment, not adopted: with the margin at 2% the full database is 16,404
-cards with 3 under 7px in export Chromium, and with no margin 16,124 cards
-with 12 under 7px (none under 6.5px). Android's WebView measures text without
-the pixel rounding that gives the export some slack, so the margin was left
-at 4% until that is measured there.
+Experiment at the time of this follow-up: with the margin at 2% the full
+database is 16,404 cards with 3 under 7px in export Chromium, and with no
+margin 16,124 cards with 12 under 7px (none under 6.5px). Android's WebView
+measures text without the pixel rounding that gave the export some slack, so
+the margin stayed at 4% until that was measured there. It then was, and the
+user chose 2%: see "Decision: the planner keeps 2% in reserve" below.
 
 Four items take one card more than before (Guild Artisan and its two
 variants, Gnome): the layout that keeps their tables whole needs it. Keeping
@@ -391,6 +392,35 @@ New baselines: `desktop-orientation-ceiling-2026-11-29` and
 `android-orientation-ceiling-2026-11-29`. The gate passes against both. The
 tripwire hashes in both repositories were refreshed once for all three
 changes.
+
+## Decision: the planner keeps 2% in reserve
+
+`card_layout.SAFETY = 0.02` (commit 7ab06ce on desktop, 3c5641c on Android).
+The planner fills a card to 98% of its text area and leaves the rest for what
+it cannot predict. The user chose 2% over 4% on 2026-11-29, after both were
+measured with exact glyph widths, the way the Android WebView and a Windows
+desktop with font smoothing lay text out:
+
+| Margin | Full-database cards | Sheets | Overflowing | Body under 7px | Body under 6.5px |
+|---|---|---|---|---|---|
+| 4% | 16,655 | 1,862 | 0 | 2 | 0 |
+| 2% | 16,404 | 1,835 | 0 | 4 | 0 |
+
+(`output/pdf-export-check/margin-fullscan/summary.json`, repeated on Judith
+in `output/judith-verify/margin-fullscan/summary.json` with the same 2% row.)
+The SRD deck fitted in the real Android WebView at 2% has 1,883 cards on 214
+sheets, none overflowing, body text 7px to 10px
+(`output/pdf-export-check/webview-srd-safety-0.02.json`). So 2% saves 251
+cards and 27 sheets on the full database, at the price of two more cards that
+fit a quarter pixel under 7px. A margin of 0 was measured too and rejected:
+16,124 cards, 12 under 7px.
+
+Baselines for the gate at 2%: `desktop-margin-2pct-2026-11-29` and
+`android-margin-2pct-2026-11-29`. After the desktop/Android pixel-parity work
+(`docs/reviews/2026-11-29-pdf-export.md`) the current baselines are
+`desktop-pixel-parity-2026-11-29` and `android-pixel-parity-2026-11-29`: the
+same 16,404 cards with unchanged markup, a changed page head and fit script,
+and 3 cards under 7px (6.5px, 6.75px, 6.75px) in the exporter's layout.
 
 ## How to reproduce
 
