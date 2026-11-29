@@ -45,8 +45,11 @@ CAPTURE_LAYOUT = r"""includeCharacters => [...document.querySelectorAll('.page')
 CHECK_OVERFLOW = """() => [...document.querySelectorAll('.card')].flatMap(card=>{
   const old=card.style.transform;card.style.transform='none';
   const wrapper=card.querySelector('.content-wrapper'),inner=card.querySelector('.content-inner');
-  const bounds=wrapper.getBoundingClientRect(),outside=r=>r.left<bounds.left-1.5 || r.right>bounds.right+1.5 ||
-    r.top<bounds.top-1.5 || r.bottom>bounds.bottom+1.5;
+  // Element boxes are measured in zoomed pixels when the sheet is laid out
+  // zoomed (the PDF exporter does this); the allowance is 1.5 sheet pixels.
+  const slack=1.5*(parseFloat(getComputedStyle(document.documentElement).zoom)||1);
+  const bounds=wrapper.getBoundingClientRect(),outside=r=>r.left<bounds.left-slack || r.right>bounds.right+slack ||
+    r.top<bounds.top-slack || r.bottom>bounds.bottom+slack;
   // scrollHeight includes trailing margins; text Range boxes include font
   // ascender space above the first line. Neither is painted content. Check
   // the renderer's flow blocks and table borders without those false alarms.
@@ -68,6 +71,55 @@ html,body{margin:0!important;padding:0!important;background:white!important}
 .deck-navigation{display:none!important}
 *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
 """
+
+
+FIT_CARDS = """async()=>{
+    await document.fonts.ready;
+    if(window.fitCards)await window.fitCards();
+    else if(typeof window.onload==='function')window.onload();
+    window.cardLayoutReady=true;
+}"""
+
+# A card background drawn through an SVG filter (the parchment texture) is
+# rasterized by Chromium at print resolution for every card on every sheet:
+# about 1.2 of the 1.4 seconds a sheet took to print, and 6 MB of output.
+# Draw each distinct background once at the same 300 DPI and hand Chromium
+# the bitmap. Layout and text are untouched; the caller compares the layout
+# before and after as for any print.
+RASTER_BACKGROUNDS = r"""async (known) => {
+  const SCALE = 300 / 96, made = {};
+  const source = value => (/^url\("(data:image\/svg\+xml[^"]*)"\)$/.exec(value) || [])[1];
+  const text = uri => { try { const comma = uri.indexOf(','); return /;base64/.test(uri.slice(0, comma)) ? atob(uri.slice(comma + 1)) : decodeURIComponent(uri.slice(comma + 1)); } catch (error) { return ''; } };
+  const targets = [];
+  for (const card of document.querySelectorAll('.card'))
+    targets.push({uri: source(getComputedStyle(card, '::before').backgroundImage), width: card.clientWidth, height: card.clientHeight,
+                  apply: value => card.style.setProperty('--bg-uri', value)});
+  for (const back of document.querySelectorAll('.card-back'))
+    targets.push({uri: source(getComputedStyle(back).backgroundImage), width: back.clientWidth, height: back.clientHeight,
+                  apply: value => { back.style.backgroundImage = value; }});
+  for (const target of targets) {
+    if (!target.uri || !target.width || !target.height) continue;
+    const key = target.uri.length + ':' + target.width + 'x' + target.height + ':' + target.uri.slice(-96);
+    let png = known[key] || made[key];
+    if (png === undefined) {
+      const svg = text(target.uri);
+      if (!/<filter[\s>]/i.test(svg)) { made[key] = ''; continue; }  // plain vector artwork prints fast as it is
+      const image = new Image(); image.src = target.uri; await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(target.width * SCALE); canvas.height = Math.round(target.height * SCALE);
+      let x = 0, y = 0, w = canvas.width, h = canvas.height;
+      if (!/preserveAspectRatio\s*=\s*["']none/i.test(svg) && image.naturalWidth && image.naturalHeight) {
+        const fit = Math.min(w / image.naturalWidth, h / image.naturalHeight);
+        x = (w - image.naturalWidth * fit) / 2; y = (h - image.naturalHeight * fit) / 2;
+        w = image.naturalWidth * fit; h = image.naturalHeight * fit;
+      }
+      canvas.getContext('2d').drawImage(image, x, y, w, h);
+      png = made[key] = canvas.toDataURL('image/png');
+    }
+    if (png) target.apply(`url("${png}")`);
+  }
+  return made;
+}"""
 
 
 def validate_layout(layout):

@@ -92,56 +92,9 @@ class CompactPdfTest(unittest.TestCase):
             fonts = reader.pages[0]['/Resources']['/Font'].values()
             self.assertTrue(any('OpenSans' in str(font.get_object().get('/BaseFont')) for font in fonts))
 
-    def test_stalled_worker_is_stopped_and_retains_evidence(self):
-        from pdf_export import render_pdf
-        with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);source=root/'deck.html'
-            source.write_text('<html><body><div class="page">sheet</div><script></script></body></html>',encoding='utf-8')
-            process=Mock(poll=Mock(return_value=None),wait=Mock(return_value=0))
-            with patch('pdf_export._launch_batch',return_value=process),patch('pdf_export.time.monotonic',side_effect=[0,0,600]),self.assertRaises(TimeoutError):
-                render_pdf([source],root/'deck.pdf',batch_timeout_seconds=300)
-            process.terminate.assert_called_once();process.wait.assert_called_once_with(timeout=10)
-            self.assertEqual(len(list(root.glob('.render-*'))),1)
-
-    def test_out_of_order_batch_completion_keeps_sheet_order(self):
-        from pdf_export import render_pdf,_verify_page
-        from pdf_layout import text_signature
-        with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);source=root/'deck.html'
-            source.write_text('<html><body>'+''.join('<div class="page">sheet</div>' for _ in range(6))+'<script></script></body></html>',encoding='utf-8')
-            def launch(path):
-                job=json.loads(path.read_text(encoding='utf-8'));writer=PdfWriter();records=[]
-                count=Path(job['document']).read_text(encoding='utf-8').count('<div class="page">')
-                self.assertEqual(count,1)
-                for sheet in range(job['first_sheet'],job['first_sheet']+count):
-                    single=root/f'sheet-{sheet}.pdf';text_pdf(single,f'Sheet {sheet}')
-                    page=PdfReader(single).pages[0];record={'sheet':sheet,'text_signature':text_signature(f'Sheet {sheet}')}
-                    _verify_page(page,record);records.append(record);writer.add_page(page)
-                writer.write(job['pdf'])
-                Path(job['result']).write_text(json.dumps({'state':'complete','chromium':'test','sheets':records}),encoding='utf-8')
-                return Mock(poll=Mock(side_effect=[None,0,0] if job['first_sheet']==1 else [0,0]),wait=Mock(return_value=0))
-            with patch('pdf_export._launch_batch',side_effect=launch):
-                result=render_pdf([source],root/'deck.pdf',max_workers=2)
-            self.assertEqual(result['total_sheets'],6)
-            self.assertNotIn('batch_downloads',result)
-            self.assertFalse(list(root.glob('deck_sheets_*.pdf')))
-            self.assertEqual([p.extract_text() for p in PdfReader(root/'deck.pdf').pages],[f'Sheet {n}' for n in range(1,7)])
-            self.assertFalse(list(root.glob('.render-*')))
-
-    def test_failed_worker_preserves_job_evidence(self):
-        from pdf_export import render_pdf
-        with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);source=root/'deck.html'
-            source.write_text('<html><body><div class="page">sheet</div><script></script></body></html>',encoding='utf-8')
-            def fail(path):
-                job=json.loads(path.read_text(encoding='utf-8'))
-                Path(job['result']).write_text(json.dumps({'state':'failed','error':'Missing source glyph'}),encoding='utf-8')
-                return Mock(poll=Mock(return_value=1),wait=Mock(return_value=1))
-            with patch('pdf_export._launch_batch',side_effect=fail),self.assertRaisesRegex(ValueError,'Missing source glyph'):
-                render_pdf([source],root/'deck.pdf')
-            work=list(root.glob('.render-*'));self.assertEqual(len(work),1)
-            self.assertTrue(list(work[0].glob('*.html')))
-            self.assertFalse((root/'deck.pdf').exists())
+    # Worker scheduling, sheet order, stalls and failures are covered in
+    # test_pdf_export.py. A failed export no longer keeps its working folder:
+    # those leftovers once filled the disk.
 
     def test_content_signature_retains_math_and_dice_symbols(self):
         from pdf_layout import text_signature

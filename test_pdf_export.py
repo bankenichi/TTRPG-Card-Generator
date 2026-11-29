@@ -1,0 +1,278 @@
+"""The PDF exporter: worker runs, final checks, speed-ups and cleanup."""
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from pypdf import PdfReader, PdfWriter
+
+import pdf_export
+from pdf_layout import text_signature
+from test_compact_pdf import text_pdf
+
+
+def deck(path, sheets):
+    path.write_text('<html><body>' + ''.join(f'<div class="page">sheet {n}</div>' for n in range(1, sheets + 1))
+                    + '<script></script></body></html>', encoding='utf-8')
+    return path
+
+
+def fake_workers(root, fail=None, never_finish=False):
+    """Stand in for the worker processes: print text pages, run the real final check."""
+    def launch(mode, job_path):
+        job = json.loads(job_path.read_text(encoding='utf-8'))
+        if never_finish:
+            return Mock(poll=Mock(return_value=None), wait=Mock(return_value=0))
+        if fail:
+            Path(job['result']).write_text(json.dumps({'state': 'failed', 'error': fail}), encoding='utf-8')
+            return Mock(poll=Mock(return_value=1), wait=Mock(return_value=1))
+        if mode == '--sheets':
+            writer, records = PdfWriter(), []
+            for offset, _ in enumerate(job['sources']):
+                sheet = job['first_sheet'] + offset
+                single = root / f'sheet-{sheet}.pdf'
+                text_pdf(single, f'Sheet {sheet}')
+                page = PdfReader(single).pages[0]
+                record = {'sheet': sheet, 'text_signature': text_signature(f'Sheet {sheet}')}
+                pdf_export._verify_page(page, record)
+                records.append(record); writer.add_page(page)
+            writer.write(job['pdf'])
+            Path(job['progress']).write_text(str(len(records)), encoding='ascii')
+            result = {'state': 'complete', 'chromium': 'test', 'sheets': records}
+        else:
+            result = pdf_export._check_pages(job)
+        Path(job['result']).write_text(json.dumps(result), encoding='utf-8')
+        return Mock(poll=Mock(return_value=0), wait=Mock(return_value=0))
+    return launch
+
+
+class WorkerRunTest(unittest.TestCase):
+    def test_sheets_are_shared_out_in_contiguous_runs(self):
+        self.assertEqual(pdf_export._ranges(10, 4), [(0, 3), (3, 6), (6, 8), (8, 10)])
+        self.assertEqual(pdf_export._ranges(2, 8), [(0, 1), (1, 2)])
+        self.assertEqual(sum(last - first for first, last in pdf_export._ranges(1862, 8)), 1862)
+
+    def test_parts_from_several_workers_keep_sheet_order(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp); source = deck(root / 'deck.html', 11)
+            seen = []
+            with patch('pdf_export._launch_worker', side_effect=fake_workers(root)):
+                result = pdf_export.render_pdf([source], root / 'deck.pdf', progress=seen.append, max_workers=3)
+            self.assertEqual((result['total_sheets'], result['render_workers']), (11, 3))
+            self.assertEqual([page.extract_text() for page in PdfReader(root / 'deck.pdf').pages],
+                             [f'Sheet {n}' for n in range(1, 12)])
+            self.assertEqual([record['sheet'] for record in result['sheets']], list(range(1, 12)))
+            self.assertIn('assembling', [update.get('phase') for update in seen])
+            self.assertEqual(seen[-1]['state'], 'complete')
+            for key in ('render_seconds', 'merge_seconds', 'check_seconds'):
+                self.assertIn(key, result)
+
+    def test_final_check_reads_every_page_of_the_merged_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp); paths = []
+            for number in (1, 2, 3):
+                text_pdf(root / f'{number}.pdf', f'Sheet {number}'); paths.append(root / f'{number}.pdf')
+            merged = root / 'merged.pdf'
+            pdf_export._merge_parts(paths, merged)
+            records = [{'sheet': n, 'text_signature': text_signature(f'Sheet {n}')} for n in (1, 2, 3)]
+            job = {'pdf': str(merged), 'total': 3, 'first_index': 0, 'last_index': 3, 'records': records}
+            self.assertEqual(pdf_export._check_pages(job)['pages'], 3)
+            records[1]['text_signature'] = text_signature('Sheet 9')
+            with self.assertRaisesRegex(ValueError, 'sheet 2'):
+                pdf_export._check_pages(job)
+            with self.assertRaisesRegex(ValueError, 'sheet count'):
+                pdf_export._check_pages(dict(job, total=4))
+
+    def test_one_sheet_per_print_call(self):
+        self.assertEqual(pdf_export.PDF_BATCH_SHEETS, 1)
+        with tempfile.TemporaryDirectory() as temp:
+            source = deck(Path(temp, 'deck.html'), 2)
+            with self.assertRaisesRegex(ValueError, 'one sheet per job'):
+                pdf_export._render_batch({'document': str(source), 'pdf': str(Path(temp, 'deck.pdf')), 'first_sheet': 1})
+
+    def test_zoomed_layout_is_reported_in_sheet_pixels(self):
+        zoom = pdf_export.LAYOUT_ZOOM
+        self.assertGreaterEqual(zoom, 8)  # 4x leaves letter pairs up to 0.09pt off
+        layout = [{'width': 816 * zoom, 'height': 1056 * zoom, 'cards': [
+            {'bounds': [48 * zoom, 24 * zoom, 240 * zoom, 336 * zoom], 'elements': [[zoom, 2 * zoom, 3 * zoom, 4 * zoom]],
+             'characters': [['A', 10 * zoom, 20 * zoom, 5 * zoom, 7 * zoom]]}]}]
+        from pdf_layout import validate_layout
+        normal = pdf_export._unzoomed(layout)
+        validate_layout(normal)
+        self.assertEqual(normal[0]['cards'][0]['elements'], [[1, 2, 3, 4]])
+        self.assertEqual(normal[0]['cards'][0]['characters'], [['A', 10, 20, 5, 7]])
+
+
+class CleanupTest(unittest.TestCase):
+    def test_failed_export_leaves_no_working_folder(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp); source = deck(root / 'deck.html', 3)
+            with patch('pdf_export._launch_worker', side_effect=fake_workers(root, fail='Missing source glyph')), \
+                    self.assertRaisesRegex(ValueError, 'Missing source glyph'):
+                pdf_export.render_pdf([source], root / 'deck.pdf')
+            self.assertEqual(list(root.glob('.render-*')), [])
+            self.assertFalse((root / 'deck.pdf').exists())
+
+    def test_stalled_worker_is_stopped_and_cleaned_up(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp); source = deck(root / 'deck.html', 1)
+            launched = []
+            def launch(mode, path):
+                launched.append(Mock(poll=Mock(return_value=None), wait=Mock(return_value=0))); return launched[-1]
+            clock = iter([0, 0, 0, 0] + [600] * 20)
+            with patch('pdf_export._launch_worker', side_effect=launch), \
+                    patch('pdf_export.time.monotonic', side_effect=lambda: next(clock)), self.assertRaises(TimeoutError):
+                pdf_export.render_pdf([source], root / 'deck.pdf', batch_timeout_seconds=300)
+            launched[0].terminate.assert_called_once()
+            self.assertEqual(list(root.glob('.render-*')), [])
+
+    def test_successful_export_leaves_only_the_pdf_and_its_report(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp); source = deck(root / 'deck.html', 4)
+            with patch('pdf_export._launch_worker', side_effect=fake_workers(root)):
+                pdf_export.render_pdf([source], root / 'deck.pdf', max_workers=2)
+            self.assertEqual(list(root.glob('.render-*')), [])
+            self.assertTrue((root / 'deck.verification.json').exists())
+
+    def test_stale_working_folders_are_removed_but_a_running_export_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            crashed, unknown, running = root / '.render-crashed', root / '.render-unknown', root / '.render-running'
+            for folder in (crashed, unknown, running):
+                folder.mkdir(); (folder / 'part-00.pdf').write_bytes(b'x' * 100)
+            (crashed / 'pid').write_text('999999', encoding='ascii')
+            (running / 'pid').write_text(str(os.getpid()), encoding='ascii')
+            with patch('pdf_export._pid_running', side_effect=lambda pid: pid == os.getpid()):
+                self.assertEqual(pdf_export.remove_stale_work(root), 2)
+            self.assertEqual([p.name for p in root.glob('.render-*')], ['.render-running'])
+
+    def test_next_export_clears_crashed_runs_and_the_previous_pdf_of_that_kind(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp); jobs = root / '.pdf-jobs'
+            (root / 'Custom_Deck_Cards.html').write_text('deck', encoding='utf-8')
+            (root / '.render-old').mkdir()
+            old_cards, old_backs = 'a' * 32, 'b' * 32
+            for name, kind in ((old_cards, 'Cards'), (old_backs, 'Backs')):
+                (jobs / name).mkdir(parents=True)
+                (jobs / name / 'status.json').write_text(json.dumps({'state': 'complete'}), encoding='utf-8')
+                (jobs / name / 'snapshot.html').write_text('x', encoding='utf-8')
+                (root / f'Custom_Deck_{kind}_{name}.pdf').write_bytes(b'%PDF')
+                (root / f'Custom_Deck_{kind}_{name}.verification.json').write_text('{}', encoding='utf-8')
+            with patch.object(pdf_export, 'ROOT', root), patch.object(pdf_export, 'JOBS', jobs), \
+                    patch.object(pdf_export.subprocess, 'Popen', return_value=Mock(pid=999999)):
+                new = pdf_export.start_export('Cards')
+            self.assertFalse((root / '.render-old').exists())
+            self.assertFalse((root / f'Custom_Deck_Cards_{old_cards}.pdf').exists())
+            self.assertFalse((root / f'Custom_Deck_Cards_{old_cards}.verification.json').exists())
+            self.assertFalse((jobs / old_cards).exists())
+            self.assertTrue((root / f'Custom_Deck_Backs_{old_backs}.pdf').exists())  # the other kind stays on offer
+            self.assertTrue((jobs / new / 'status.json').exists())
+
+    def test_deck_snapshot_is_deleted_when_the_job_ends(self):
+        for outcome in ('complete', 'failed'):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp); snapshot = deck(root / 'snapshot.html', 1)
+                job = root / 'job.json'
+                job.write_text(json.dumps({'files': [str(snapshot)], 'output': str(root / 'deck.pdf'), 'status': str(root / 'status.json')}), encoding='utf-8')
+                effect = None if outcome == 'complete' else ValueError('Card content overflows')
+                with patch('pdf_export.render_pdf', side_effect=effect, return_value={}):
+                    if effect:
+                        with self.assertRaises(ValueError):
+                            pdf_export._run_job(job)
+                        self.assertEqual(json.loads((root / 'status.json').read_text())['state'], 'failed')
+                    else:
+                        pdf_export._run_job(job)
+                self.assertFalse(snapshot.exists())
+
+
+class RealBrowserTest(unittest.TestCase):
+    """End to end with the bundled Chromium, on a deck from the real engine."""
+    @classmethod
+    def setUpClass(cls):
+        from card_engine import generate_html
+        cls.folder = tempfile.TemporaryDirectory()
+        root = Path(cls.folder.name)
+        items = [{'name': f'Focus {n}', 'entries': [f'Rule {n} lets the bearer successfully cast instantaneous spells.']} for n in range(12)]
+        (root / 'fixture.json').write_text(json.dumps({'item': items}), encoding='utf-8')
+        generate_html({'datasets': [{'file': str(root / 'fixture.json')}]}, str(root / 'deck.html'))
+        cls.root = root
+        cls.progress = []
+        cls.result = pdf_export.render_pdf([root / 'deck.html'], root / 'deck.pdf', max_workers=2, progress=cls.progress.append)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def test_every_sheet_is_one_letter_page_with_its_text(self):
+        reader = PdfReader(self.root / 'deck.pdf')
+        self.assertEqual((len(reader.pages), self.result['total_sheets']), (2, 2))
+        for page in reader.pages:
+            self.assertEqual(tuple(map(float, page.mediabox)), (0.0, 0.0, 612.0, 792.0))
+        first, second = (page.extract_text().upper() for page in reader.pages)
+        self.assertIn('FOCUS 0', first); self.assertIn('FOCUS 8', first); self.assertIn('FOCUS 11', second)
+        self.assertEqual(list(self.root.glob('.render-*')), [])
+
+    def test_progress_tells_the_workbench_what_it_shows(self):
+        # ui/workbench.js reads these fields while it polls /export-status.
+        self.assertEqual(self.progress[0], {'state': 'rendering', 'phase': 'rendering', 'completed_sheets': 0, 'total_sheets': 2})
+        counts = [step['completed_sheets'] for step in self.progress]
+        self.assertEqual(counts, sorted(counts))
+        phases = [step.get('phase') for step in self.progress if step['state'] == 'rendering']
+        self.assertEqual(phases, sorted(phases, reverse=True))  # rendering, then assembling
+        self.assertIn('assembling', phases)
+        last = self.progress[-1]
+        self.assertEqual((last['state'], last['completed_sheets'], last['download']), ('complete', 2, '/deck.pdf'))
+        self.assertEqual(last['bytes'], (self.root / 'deck.pdf').stat().st_size)
+        self.assertNotIn('sheets', last)
+
+    def test_filtered_background_is_drawn_once_not_once_per_card(self):
+        reader = PdfReader(self.root / 'deck.pdf')
+        images = set()
+        for page in reader.pages:
+            for name, item in page['/Resources'].get('/XObject', {}).items():
+                item = item.get_object()
+                if item.get('/Subtype') == '/Image':
+                    images.add(item.indirect_reference.idnum)
+        # Nine cards per sheet used to bring nine rasterized copies each.
+        self.assertGreaterEqual(len(images), 1)
+        self.assertLessEqual(len(images), 4)
+
+    def test_overflow_tolerance_follows_the_layout_zoom(self):
+        # The exporter lays sheets out zoomed. The 1.5px allowance for borders
+        # and rounding is 1.5 sheet pixels at any zoom; real overflow still fails.
+        from playwright.sync_api import sync_playwright
+        from pdf_layout import CHECK_OVERFLOW
+        card = '''<div class="card"><div class="title">Test</div>
+            <div class="content-wrapper" style="height:60px;width:200px;overflow:hidden;position:relative">
+            <div class="content-inner"><p style="margin:0;position:relative;left:%spx;width:200px">Rules text.</p></div></div></div>'''
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel='chromium', headless=True)
+            try:
+                page = browser.new_page()
+                for zoom in (1, pdf_export.LAYOUT_ZOOM):
+                    for shift, flagged in ((1, []), (3, ['Test'])):
+                        page.set_content('<style>html{zoom:%d}</style>' % zoom + card % shift)
+                        self.assertEqual(page.evaluate(CHECK_OVERFLOW), flagged, (zoom, shift))
+            finally:
+                browser.close()
+
+    def test_glyphs_are_placed_on_a_fine_grid(self):
+        # Chromium writes each glyph at a whole unit of the layout it printed.
+        # At 1x that unit is a whole pixel, which pulls letters up to half a
+        # point from the font's spacing. Zoomed, the same 7px text is laid out
+        # at 56 units, so every step is an eighth of a pixel.
+        import re
+        raw = PdfReader(self.root / 'deck.pdf').pages[0].get_contents().get_data().decode('latin-1')
+        sizes = [float(size) for size in re.findall(r'/F\d+ ([0-9.]+) Tf', raw)]
+        steps = [float(step) for step in re.findall(r'(-?[0-9.]+) 0 Td', raw)]
+        self.assertGreater(len(sizes), 9)
+        self.assertGreaterEqual(min(sizes), 6 * pdf_export.LAYOUT_ZOOM)
+        self.assertTrue(all(step == int(step) for step in steps))
+        self.assertGreater(sum(steps) / len(steps), 2.5 * pdf_export.LAYOUT_ZOOM)
+
+
+if __name__ == '__main__':
+    unittest.main()

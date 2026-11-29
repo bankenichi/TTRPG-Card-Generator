@@ -1,9 +1,20 @@
-"""Compact native Chromium PDFs of the existing fitted HTML card renderer."""
+"""Compact native Chromium PDFs of the existing fitted HTML card renderer.
+
+How an export runs:
+
+1. The deck's sheets are shared out over worker processes. Each worker keeps
+   one Chromium open and prints its sheets one per print call (see
+   PDF_BATCH_SHEETS), checking every sheet before and after printing.
+2. The workers' parts are merged and duplicate resources removed.
+3. Every page of the merged file is checked again, in parallel.
+4. The working folder is removed, whether the export finished or not.
+"""
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -12,10 +23,28 @@ import uuid
 ROOT = Path(__file__).resolve().parent
 JOBS = ROOT / '.pdf-jobs'
 DPI = 300
-# Chromium's masked pseudo-elements can paint opaque rectangles when one
-# native print call spans several sheets. Isolate physical sheets internally.
+# One sheet per print call. Re-tested on 2026-11-29 with Chromium 148: when
+# one call spans several sheets, the masked icon, watermark and divider leave
+# opaque rectangles on the later pages (up to 12% of a page's pixels differ
+# from the same sheet printed alone).
 PDF_BATCH_SHEETS = 1
+# Chromium on Windows places every glyph on a whole CSS pixel at a whole-pixel
+# font size, also when printing, so at 1x the letters of a word sit up to half
+# a point from where the font puts them ("Instantane ous"). Laying the sheet
+# out zoomed and printing it scaled back makes that grid 1/8 px: measured over
+# the SRD deck, the letter-pair error falls from -0.44..+0.37 pt (5th to 95th
+# percentile) to -0.04..+0.04 pt; 4x leaves +-0.09 pt. The fit script and
+# every check run in this zoomed layout, so what is verified is what prints.
+LAYOUT_ZOOM = 8
+MAX_WORKERS = 8
+# A worker writes its sheets out in parts of this many. Within a part the
+# repeated images and fonts are stored once, which keeps the working folder
+# small; a part never grows, so that clean-up stays cheap however long the deck.
+PART_SHEETS = 24
+WORK_PREFIX = '.render-'
 os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / "pdf-browser"))
+
+from pdf_layout import FIT_CARDS, RASTER_BACKGROUNDS  # shared with the Android exporter
 
 
 def _pid_running(pid):
@@ -48,6 +77,45 @@ def _write_json(path, value):
     os.replace(temp, path)
 
 
+def _owner_running(directory):
+    try:
+        return _pid_running(int((Path(directory) / 'pid').read_text(encoding='ascii')))
+    except (OSError, ValueError):
+        return False
+
+
+def remove_stale_work(directory):
+    """Delete working folders left by exports that are no longer running."""
+    removed = 0
+    for work in Path(directory).glob(WORK_PREFIX + '*'):
+        if work.is_dir() and not _owner_running(work):
+            shutil.rmtree(work, ignore_errors=True)
+            removed += not work.exists()
+    return removed
+
+
+def _remove_finished_jobs(kind):
+    """Keep one finished PDF per kind: drop older jobs with their snapshots and PDFs."""
+    if not JOBS.is_dir():
+        return
+    for directory in JOBS.iterdir():
+        if not directory.is_dir():
+            continue
+        try:
+            status = json.loads((directory / 'status.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            status = {}
+        if status.get('state') in ('queued', 'rendering') and _owner_running(directory):
+            continue
+        outputs = list(ROOT.glob(f'Custom_Deck_*_{directory.name}.pdf'))
+        if status.get('state') == 'complete' and outputs and not any(p.name.startswith(f'Custom_Deck_{kind}_') for p in outputs):
+            continue  # the other kind's finished PDF is still on offer
+        for leftover in outputs:
+            leftover.with_suffix('.verification.json').unlink(missing_ok=True)
+            leftover.unlink(missing_ok=True)
+        shutil.rmtree(directory, ignore_errors=True)
+
+
 def start_export(kind):
     if kind not in ('Cards', 'Backs'):
         raise ValueError('Choose cards or backs')
@@ -65,6 +133,9 @@ def start_export(kind):
     source = ROOT / f'Custom_Deck_{kind}.html'
     if not source.is_file():
         raise ValueError('Generate the deck before exporting it')
+    # Nothing is running: clear what crashed or superseded exports left behind.
+    remove_stale_work(ROOT)
+    _remove_finished_jobs(kind)
     manifest_path = source.with_suffix('.manifest.json')
     manifest = json.loads(manifest_path.read_text(encoding='utf-8')) if manifest_path.exists() else {'files': [source.name]}
     job_id = uuid.uuid4().hex
@@ -99,7 +170,6 @@ def export_status(job_id):
         if not _pid_running(int((directory / 'pid').read_text())):
             status.update(state='failed', error='Export process stopped; start a new export.')
     return status
-
 
 
 def compact_pdf(writer):
@@ -167,157 +237,250 @@ def write_pdf_batches(pdf_path, records=None, batch_size=5):
     return downloads
 
 
-def _render_batch(job):
-    """An isolated, short-lived process prints one physical sheet."""
+def _unzoomed(layouts):
+    """Captured geometry in the sheet's own CSS pixels, whatever the layout zoom."""
+    def scale(values):
+        return [round(value / LAYOUT_ZOOM, 4) for value in values]
+    for sheet in layouts:
+        sheet['width'], sheet['height'] = scale([sheet['width'], sheet['height']])
+        for card in sheet['cards']:
+            card['bounds'] = scale(card['bounds'])
+            card['elements'] = [scale(bounds) for bounds in card['elements']]
+            if 'characters' in card:
+                card['characters'] = [[item[0]] + scale(item[1:]) for item in card['characters']]
+    return layouts
+
+
+def _sheet_sources(files):
+    """Where every sheet of the deck lives, in order: (file, sheet number within that file)."""
+    from deck_output import split_document
+    sources=[]
+    for filename in files:
+        count=len(split_document(Path(filename).read_text(encoding='utf-8'))[1])
+        sources.extend([str(filename),index] for index in range(count))
+    return sources
+
+
+def _sheet_documents(sources):
+    """One printable document per sheet, loaded as they are needed."""
+    from deck_output import split_document
+    current=None
+    for filename,index in sources:
+        if current is None or current[0]!=filename:
+            current=(filename,split_document(Path(filename).read_text(encoding='utf-8')))
+        head,sheets,tail=current[1]
+        yield head+sheets[index]+tail
+
+
+def _render_sheets(job, progress=None):
+    """Print a run of sheets with one Chromium, one sheet per print call.
+
+    For every sheet: refit with the bundled fonts, refuse any overflowing
+    card, check the 3x3 Letter layout, print, check that printing left the
+    layout untouched, then join table fills. Text is checked on the merged
+    file by _check_pages, once per page.
+    """
     from playwright.sync_api import sync_playwright,Error as BrowserError
     from pypdf import PdfReader,PdfWriter
     from pdf_layout import CAPTURE_LAYOUT,CHECK_OVERFLOW,PRINT_SHEET_CSS,validate_layout,text_signature
     from render_assets import font_css
     from pdf_fills import coalesce_native_fills
-    from deck_output import split_document
-    document=Path(job['document']).read_text(encoding='utf-8')
-    if len(split_document(document)[1]) != 1:
-        raise ValueError('Native PDF mask rendering requires one sheet per job')
+    sources=job.get('sources')
+    fonts=font_css();evidence=Path(job['evidence_dir']) if job.get('evidence_dir') else None
+    selected=job.get('evidence_sheets')
     for attempt in range(2):
-        buffer=None
         try:
             with sync_playwright() as playwright:
                 browser=playwright.chromium.launch(channel='chromium',headless=True)
                 try:
                     version=browser.version
-                    context=browser.new_context(viewport={'width':816,'height':1056},device_scale_factor=DPI/96)
+                    # The window stays one sheet in size: layout does not depend on it, and
+                    # Chromium would otherwise paint a 55-megapixel frame for every sheet.
+                    context=browser.new_context(viewport={'width':816,'height':1056},device_scale_factor=1)
                     page=context.new_page()
-                    page.route('**/*',lambda route:route.fulfill(status=200,content_type='text/css',body=font_css())
+                    page.route('**/*',lambda route:route.fulfill(status=200,content_type='text/css',body=fonts)
                                if route.request.url.startswith('https://fonts.googleapis.com/') else route.abort())
                     page.emulate_media(media='screen')
-                    page.set_content(document,wait_until='load',timeout=120000)
-                    page.add_style_tag(content=PRINT_SHEET_CSS)
-                    page.evaluate("""async()=>{
-                        await document.fonts.ready;
-                        if(window.fitCards)await window.fitCards();
-                        else if(typeof window.onload==='function')window.onload();
-                        window.cardLayoutReady=true;
-                    }""")
-                    page.wait_for_function('window.cardLayoutReady === true',timeout=120000)
-                    overflow=page.evaluate(CHECK_OVERFLOW)
-                    if overflow:raise ValueError('Card content overflows its rendered bounds: '+', '.join(overflow[:5]))
-                    before=page.evaluate(CAPTURE_LAYOUT,False);validate_layout(before)
-                    buffer=page.pdf(format='Letter',print_background=True,prefer_css_page_size=True,
-                        scale=1,margin={'top':'0','right':'0','bottom':'0','left':'0'},tagged=False,outline=False)
-                    if before!=page.evaluate(CAPTURE_LAYOUT,False):raise ValueError('Printing changed the fitted HTML card layout')
-                    reader=PdfReader(io.BytesIO(buffer))
-                    if len(reader.pages)!=len(before):raise ValueError('PDF sheet count differs from the fitted HTML')
-                    writer=PdfWriter();writer.append(reader,import_outline=False)
-                    records=[]
-                    for index,(native_page,pdf_page,layout) in enumerate(zip(reader.pages,writer.pages,before,strict=True)):
-                        record={'sheet':job['first_sheet']+index,'cards':len(layout['cards']),
+                    writer=PdfWriter();records=[];backgrounds={};pending=0;parts=[]
+                    def close_part():
+                        nonlocal writer,pending
+                        path=Path(job['pdf']) if not parts else Path(job['pdf']).with_name(f"{Path(job['pdf']).stem}-{len(parts):03d}.pdf")
+                        compact_pdf(writer);writer.write(path);writer.close()
+                        parts.append(str(path));writer=PdfWriter();pending=0
+                    for offset,document in enumerate(job['documents'] if sources is None else _sheet_documents(sources)):
+                        sheet=job['first_sheet']+offset
+                        if job.get('owner') and not _pid_running(job['owner']):
+                            raise RuntimeError('The export was stopped')
+                        if document.count('<div class="page">')!=PDF_BATCH_SHEETS:
+                            raise ValueError('Native PDF mask rendering requires one sheet per print call')
+                        page.set_content(document,wait_until='load',timeout=120000)
+                        page.add_style_tag(content=PRINT_SHEET_CSS+'html{zoom:%d}'%LAYOUT_ZOOM)
+                        page.evaluate(FIT_CARDS)
+                        overflow=page.evaluate(CHECK_OVERFLOW)
+                        if overflow:raise ValueError('Card content overflows its rendered bounds: '+', '.join(overflow[:5]))
+                        before=_unzoomed(page.evaluate(CAPTURE_LAYOUT,False));validate_layout(before)
+                        if len(before)!=1:raise ValueError('PDF sheet count differs from the fitted HTML')
+                        if evidence:
+                            evidence.mkdir(parents=True,exist_ok=True)
+                            (evidence/f"sheet-{sheet:04d}.layout.json").write_text(json.dumps(_unzoomed(page.evaluate(CAPTURE_LAYOUT,True))[0],ensure_ascii=False),encoding='utf-8')
+                            if selected is None or sheet in selected:
+                                from PIL import Image
+                                shot=Image.open(io.BytesIO(page.locator('.page').first.screenshot(animations='disabled',timeout=120000)))
+                                shot.resize((round(8.5*DPI),11*DPI),Image.LANCZOS).save(evidence/f"sheet-{sheet:04d}.png")
+                        backgrounds.update(page.evaluate(RASTER_BACKGROUNDS,backgrounds))
+                        buffer=page.pdf(format='Letter',print_background=True,prefer_css_page_size=True,
+                            scale=1/LAYOUT_ZOOM,margin={'top':'0','right':'0','bottom':'0','left':'0'},tagged=False,outline=False)
+                        if before!=_unzoomed(page.evaluate(CAPTURE_LAYOUT,False)):raise ValueError('Printing changed the fitted HTML card layout')
+                        reader=PdfReader(io.BytesIO(buffer))
+                        if len(reader.pages)!=1:raise ValueError('PDF sheet count differs from the fitted HTML')
+                        if tuple(map(float,reader.pages[0].mediabox)) != (0.0,0.0,612.0,792.0):
+                            raise ValueError('PDF sheet dimensions differ from Letter paper')
+                        layout=before[0]
+                        record={'sheet':sheet,'cards':len(layout['cards']),
                             'text_signature':text_signature(''.join(card['text'] for card in layout['cards'])),
-                            'layout_sha256':hashlib.sha256(json.dumps(layout,sort_keys=True).encode()).hexdigest(),'layout_unchanged':True}
-                        _verify_page(native_page,record)
-                        # Preserve native provenance, then freeze only the guarded
-                        # fill union for the unchanged downstream drawing checks.
-                        record['native_pdf_content_sha256']=record['pdf_content_sha256']
-                        record['pdf_background_fill_joins']=coalesce_native_fills(pdf_page,writer)
-                        if record['pdf_background_fill_joins']:
-                            del record['pdf_content_sha256']
-                            _verify_page(pdf_page,record)
-                        records.append(record)
-                    compact_pdf(writer);writer.write(job['pdf']);writer.close()
-                    with open(job['pdf'],'rb') as stream:
-                        compacted=PdfReader(stream)
-                        for pdf_page,record in zip(compacted.pages,records,strict=True):_verify_page(pdf_page,record)
-                    if job.get('evidence_dir'):
-                        evidence=Path(job['evidence_dir']);evidence.mkdir(parents=True,exist_ok=True)
-                        layouts=page.evaluate(CAPTURE_LAYOUT,True)
-                        selected=job.get('evidence_sheets')
-                        for layout,record,slot in zip(layouts,records,page.locator('.page').all(),strict=True):
-                            (evidence/f"sheet-{record['sheet']:04d}.layout.json").write_text(json.dumps(layout,ensure_ascii=False),encoding='utf-8')
-                            if selected is None or record['sheet'] in selected:
-                                slot.screenshot(path=str(evidence/f"sheet-{record['sheet']:04d}.png"),animations='disabled',timeout=120000)
-                    return {'state':'complete','chromium':version,'sheets':records}
+                            'layout_sha256':hashlib.sha256(json.dumps(layout,sort_keys=True).encode()).hexdigest(),'layout_unchanged':True,
+                            # Preserve native provenance, then freeze the guarded fill union.
+                            'native_pdf_content_sha256':_content_hash(reader.pages[0])}
+                        writer.append(reader,import_outline=False)
+                        record['pdf_background_fill_joins']=coalesce_native_fills(writer.pages[-1],writer)
+                        record['pdf_content_sha256']=_content_hash(writer.pages[-1])
+                        records.append(record);pending+=1
+                        if pending>=PART_SHEETS:close_part()
+                        if progress:progress(len(records))
+                    if pending or not parts:close_part()
+                    return {'state':'complete','chromium':version,'sheets':records,'parts':parts}
                 finally:
                     try:browser.close()
                     except BrowserError:pass
         except BrowserError:
             if attempt:raise
-        except Exception:
-            if buffer:Path(job['pdf']).with_suffix('.failed-native.pdf').write_bytes(buffer)
-            raise
 
 
-def _launch_batch(job_path):
+def _render_batch(job):
+    """Print the sheets of one document; kept for single-sheet callers and tests."""
+    from deck_output import split_document
+    head,sheets,tail=split_document(Path(job['document']).read_text(encoding='utf-8'))
+    if len(sheets)!=1:raise ValueError('Native PDF mask rendering requires one sheet per job')
+    return _render_sheets(dict(job,documents=[head+sheets[0]+tail]))
+
+
+def _check_pages(job):
+    """Check a run of pages of the merged PDF against the sheets that were printed."""
+    from pypdf import PdfReader
+    with open(job['pdf'],'rb') as stream:
+        reader=PdfReader(stream)
+        if len(reader.pages)!=job['total']:raise ValueError('Merged PDF sheet count changed')
+        for index,record in zip(range(job['first_index'],job['last_index']),job['records'],strict=True):
+            _verify_page(reader.pages[index],record)
+    return {'state':'complete','pages':job['last_index']-job['first_index']}
+
+
+def _launch_worker(mode,job_path):
     with job_path.with_suffix('.log').open('wb') as log:
-        return subprocess.Popen([sys.executable,'-s',str(Path(__file__).resolve()),'--batch',str(job_path.resolve())],
+        return subprocess.Popen([sys.executable,'-s',str(Path(__file__).resolve()),mode,str(job_path.resolve())],
             cwd=ROOT,stdout=log,stderr=log,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
 
 
-def render_pdf(files, output, progress=None, evidence_dir=None, evidence_sheets=None, max_workers=None, batch_timeout_seconds=300):
-    from pypdf import PdfReader
-    from deck_output import split_document
-    if max_workers is None:max_workers=min(4,max(1,(os.cpu_count() or 2)//2))
-    if not 1<=max_workers<=4:raise ValueError('Choose between one and four PDF workers')
-    if batch_timeout_seconds<=0:raise ValueError('PDF batch timeout must be positive')
-    started=time.monotonic();output=Path(output);documents=[]
-    for filename in files:
-        head,sheets,tail=split_document(Path(filename).read_text(encoding='utf-8'))
-        documents.extend(head+''.join(sheets[i:i+PDF_BATCH_SHEETS])+tail for i in range(0,len(sheets),PDF_BATCH_SHEETS))
-    total=sum(document.count('<div class="page">') for document in documents)
-    if not total:raise ValueError('Deck has no sheets')
-    work=output.parent/('.render-'+uuid.uuid4().hex);work.mkdir()
-    jobs=[];first=1
-    for index,document in enumerate(documents):
-        source=work/f'{index:05d}.html';source.write_text(document,encoding='utf-8')
-        config={'document':str(source.resolve()),'pdf':str((work/f'{index:05d}.pdf').resolve()),
-            'result':str((work/f'{index:05d}.result.json').resolve()),'first_sheet':first,
-            'evidence_dir':str(Path(evidence_dir).resolve()) if evidence_dir else None,
-            'evidence_sheets':sorted(evidence_sheets) if evidence_sheets is not None else None}
-        first+=document.count('<div class="page">')
-        job_path=work/f'{index:05d}.job.json';_write_json(job_path,config);jobs.append((job_path,config))
-    pending={};launched={};completed={};success=False;next_job=0
-    def update(phase='rendering'):
-        if progress:progress({'state':'rendering','phase':phase,'completed_sheets':sum(len(r['sheets']) for r in completed.values()),'total_sheets':total})
-    update()
+def _ranges(total,parts):
+    """Split range(total) into `parts` contiguous runs of nearly equal length."""
+    size,extra=divmod(total,parts);start=0;runs=[]
+    for index in range(parts):
+        end=start+size+(index<extra)
+        if end>start:runs.append((start,end))
+        start=end
+    return runs
+
+
+def _run_workers(mode,jobs,stall_seconds,tick=None):
+    """Run worker processes to completion; stop them all if one fails or stalls."""
+    processes={index:_launch_worker(mode,path) for index,(path,_) in enumerate(jobs)}
+    seen={index:(-1,time.monotonic()) for index in processes};results={}
     try:
-        while next_job<len(jobs) or pending:
-            while next_job<len(jobs) and len(pending)<max_workers:
-                path,config=jobs[next_job];pending[next_job]=_launch_batch(path);launched[next_job]=time.monotonic();next_job+=1
-            for index,process in list(pending.items()):
+        while processes:
+            for index,process in list(processes.items()):
+                path,config=jobs[index]
                 code=process.poll()
+                done=_progress(config)
+                if done!=seen[index][0]:seen[index]=(done,time.monotonic())
                 if code is None:
-                    if time.monotonic()-launched[index]>batch_timeout_seconds:
-                        raise TimeoutError('PDF rendering timed out. Completed parts and diagnostic logs were retained; start a new export to retry.')
+                    if time.monotonic()-seen[index][1]>stall_seconds:
+                        raise TimeoutError('PDF rendering timed out; start a new export to retry.')
                     continue
-                result_path=Path(jobs[index][1]['result'])
-                result=json.loads(result_path.read_text(encoding='utf-8')) if result_path.exists() else {'state':'failed','error':'PDF batch process stopped unexpectedly; details were saved with the export job.'}
-                if code or result['state']!='complete':raise ValueError(result.get('error','PDF batch failed'))
-                completed[index]=result;del pending[index];update()
-            if pending:time.sleep(0.1)
-        records=[record for index in range(len(jobs)) for record in completed[index]['sheets']]
-        if [r['sheet'] for r in records]!=list(range(1,total+1)):raise ValueError('Rendered PDF sheet sequence changed')
-        update('assembling');temporary=work/'complete.pdf'
-        if _merge_parts([config['pdf'] for _,config in jobs],temporary)!=total:raise ValueError('Merged PDF sheet count changed')
-        with temporary.open('rb') as stream:
-            reader=PdfReader(stream)
-            for pdf_page,record in zip(reader.pages,records,strict=True):_verify_page(pdf_page,record)
-        os.replace(temporary,output)
-        result={'state':'complete','completed_sheets':total,'total_sheets':total,'download':'/'+output.name,
-            'format':'native-vector','searchable_text':True,'layout_verified':True,'text_verified':True,
-            'pixel_identical':False,'chromium':completed[0]['chromium'],'seconds':round(time.monotonic()-started,2),
-            'bytes':output.stat().st_size,'sheets':records,'render_workers':max_workers}
-        _write_json(output.with_suffix('.verification.json'),result)
-        if progress:progress({k:v for k,v in result.items() if k!='sheets'})
-        success=True;return result
+                result_path=Path(config['result'])
+                result=json.loads(result_path.read_text(encoding='utf-8')) if result_path.exists() else {'state':'failed','error':'PDF worker stopped unexpectedly. '+_log_tail(path)}
+                if code or result['state']!='complete':raise ValueError(result.get('error') or 'PDF worker failed')
+                results[index]=result;del processes[index]
+            if tick:tick(sum(_progress(config) for _,config in jobs))
+            if processes:time.sleep(0.1)
+        return [results[index] for index in range(len(jobs))]
     finally:
-        for process in pending.values():
+        for process in processes.values():
             if process.poll() is None:process.terminate()
-        for process in pending.values():
+        for process in processes.values():
             try:process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 process.kill();process.wait(timeout=10)
-        # Failed jobs retain their completed parts, source snapshots, and logs.
-        if success:
-            import shutil
-            shutil.rmtree(work)
+
+
+def _progress(config):
+    try:return int(Path(config['progress']).read_text(encoding='ascii') or 0)
+    except (OSError,ValueError,KeyError):return 0
+
+
+def _log_tail(job_path,limit=600):
+    try:return Path(job_path).with_suffix('.log').read_text(encoding='utf-8',errors='replace')[-limit:].strip()
+    except OSError:return ''
+
+
+def render_pdf(files, output, progress=None, evidence_dir=None, evidence_sheets=None, max_workers=None, batch_timeout_seconds=300):
+    if max_workers is None:max_workers=min(MAX_WORKERS,max(1,(os.cpu_count() or 2)//2))
+    if not 1<=max_workers<=MAX_WORKERS:raise ValueError(f'Choose between one and {MAX_WORKERS} PDF workers')
+    if batch_timeout_seconds<=0:raise ValueError('PDF batch timeout must be positive')
+    started=time.monotonic();output=Path(output);files=[str(Path(f).resolve()) for f in files]
+    sources=_sheet_sources(files);total=len(sources)
+    if not total:raise ValueError('Deck has no sheets')
+    remove_stale_work(output.parent)
+    work=output.parent/(WORK_PREFIX+uuid.uuid4().hex);work.mkdir()
+    (work/'pid').write_text(str(os.getpid()),encoding='ascii')
+    timing={}
+    def update(phase,done):
+        if progress:progress({'state':'rendering','phase':phase,'completed_sheets':done,'total_sheets':total})
+    try:
+        update('rendering',0)
+        jobs=[]
+        for index,(first,last) in enumerate(_ranges(total,min(max_workers,total))):
+            config={'sources':sources[first:last],'first_sheet':first+1,'owner':os.getpid(),
+                'pdf':str(work/f'part-{index:02d}.pdf'),'result':str(work/f'part-{index:02d}.result.json'),
+                'progress':str(work/f'part-{index:02d}.progress'),
+                'evidence_dir':str(Path(evidence_dir).resolve()) if evidence_dir else None,
+                'evidence_sheets':sorted(evidence_sheets) if evidence_sheets is not None else None}
+            path=work/f'part-{index:02d}.job.json';_write_json(path,config);jobs.append((path,config))
+        results=_run_workers('--sheets',jobs,batch_timeout_seconds,lambda done:update('rendering',done))
+        records=[record for result in results for record in result['sheets']]
+        if [r['sheet'] for r in records]!=list(range(1,total+1)):raise ValueError('Rendered PDF sheet sequence changed')
+        timing['render_seconds']=round(time.monotonic()-started,2);mark=time.monotonic()
+        update('assembling',total);temporary=work/'complete.pdf'
+        parts=[part for result,(_,config) in zip(results,jobs) for part in result.get('parts',[config['pdf']])]
+        if _merge_parts(parts,temporary)!=total:raise ValueError('Merged PDF sheet count changed')
+        timing['merge_seconds']=round(time.monotonic()-mark,2);mark=time.monotonic()
+        checks=[]
+        for index,(first,last) in enumerate(_ranges(total,min(max_workers,max(1,total//8)))):
+            config={'pdf':str(temporary),'total':total,'first_index':first,'last_index':last,'records':records[first:last],
+                'result':str(work/f'check-{index:02d}.result.json')}
+            path=work/f'check-{index:02d}.job.json';_write_json(path,config);checks.append((path,config))
+        _run_workers('--check',checks,batch_timeout_seconds)
+        timing['check_seconds']=round(time.monotonic()-mark,2)
+        os.replace(temporary,output)
+        result={'state':'complete','completed_sheets':total,'total_sheets':total,'download':'/'+output.name,
+            'format':'native-vector','searchable_text':True,'layout_verified':True,'text_verified':True,
+            'pixel_identical':False,'chromium':results[0]['chromium'],'seconds':round(time.monotonic()-started,2),
+            'bytes':output.stat().st_size,'sheets':records,'render_workers':len(jobs),**timing}
+        _write_json(output.with_suffix('.verification.json'),result)
+        if progress:progress({k:v for k,v in result.items() if k!='sheets'})
+        return result
+    finally:
+        # Finished, failed or interrupted: the working folder never outlives the export.
+        shutil.rmtree(work,ignore_errors=True)
 
 
 def _run_job(path):
@@ -330,14 +493,25 @@ def _run_job(path):
             message='PDF renderer is missing. Run install.bat to install the pinned renderer. '+message
         _write_json(job['status'],{'state':'failed','error':message})
         raise
+    finally:
+        # The deck snapshot was only needed while rendering.
+        for snapshot in job['files']:
+            Path(snapshot).unlink(missing_ok=True)
+
+
+def _worker_main(mode,path):
+    job=json.loads(Path(path).read_text(encoding='utf-8'))
+    try:
+        if mode=='--sheets':
+            report=lambda done:Path(job['progress']).write_text(str(done),encoding='ascii')
+            _write_json(job['result'],_render_sheets(job,report))
+        else:
+            _write_json(job['result'],_check_pages(job))
+    except Exception as exc:
+        _write_json(job['result'],{'state':'failed','error':str(exc)})
+        raise
 
 
 if __name__=='__main__':
     if len(sys.argv)==3 and sys.argv[1]=='--job':_run_job(sys.argv[2])
-    elif len(sys.argv)==3 and sys.argv[1]=='--batch':
-        job=json.loads(Path(sys.argv[2]).read_text(encoding='utf-8'))
-        try:_write_json(job['result'],_render_batch(job))
-        except Exception as exc:
-            _write_json(job['result'],{'state':'failed','error':str(exc)})
-            raise
-
+    elif len(sys.argv)==3 and sys.argv[1] in ('--sheets','--check'):_worker_main(sys.argv[1],sys.argv[2])
