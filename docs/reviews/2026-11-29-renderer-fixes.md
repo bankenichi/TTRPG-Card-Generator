@@ -23,8 +23,15 @@ bundled fonts, `PRINT_SHEET_CSS`, the deck's fit script, `CHECK_OVERFLOW`) with
 `tools/renderer_metrics.py`. Height difference is the gap between the two
 columns divided by the column height available.
 
-The whole SRD deck (218 sheets) was also exported through `pdf_export.render_pdf`:
-complete, layout and text verified, 318 seconds.
+Both decks were also exported through `pdf_export.render_pdf`. The SRD deck
+(218 sheets) completed with layout and text verified in 318 seconds. The full
+database (1,865 sheets, 16,673 cards) took 44.6 minutes: every sheet passed the
+overflow, layout and text checks and all 1,865 pages of the merged 180 MB PDF
+passed the page check. The exporter's last step, renaming the finished file,
+failed because a check script of mine had the file open; the file was moved
+into place by hand. Rendering one sheet per Chromium process took a median of
+3.7 seconds a sheet with four workers (32 minutes), merging 3 minutes and the
+final page check 9 minutes.
 
 The extra cards are the cost of the 7px minimum chosen by the user. At the old
 thresholds an item was split only when it could not fit at 4.5px.
