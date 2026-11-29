@@ -1,0 +1,114 @@
+"""Small formatting allowlist for imported prose, never executable markup."""
+from html import escape
+from html.parser import HTMLParser
+import re
+
+
+class _Prose(HTMLParser):
+    tags = {'b', 'strong', 'i', 'em', 'u', 's', 'sub', 'sup', 'br', 'span'}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.hidden = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ('script', 'style', 'iframe', 'object'):
+            self.hidden += 1
+        elif not self.hidden and tag in self.tags:
+            safe = []
+            for key, value in attrs:
+                if key == 'class' and value == 'card-strong':
+                    safe.append('class="card-strong"')
+                elif key == 'style' and value:
+                    styles = []
+                    for declaration in value.split(';'):
+                        prop, _, val = declaration.partition(':')
+                        prop, val = prop.strip().lower(), val.strip()
+                        if ((prop == 'color' and re.fullmatch(r'#[0-9a-fA-F]{6}', val))
+                            or (prop == 'font-weight' and val in ('bold', 'normal', '900'))
+                            or (prop == 'font-size' and val == '1.4em')):
+                            styles.append(prop + ':' + val)
+                    if styles: safe.append('style="' + ';'.join(styles) + '"')
+            self.parts.append('<' + tag + (' ' + ' '.join(safe) if safe else '') + '>')
+
+    def handle_endtag(self, tag):
+        if tag in ('script', 'style', 'iframe', 'object'):
+            self.hidden = max(0, self.hidden - 1)
+        elif not self.hidden and tag in self.tags and tag != 'br':
+            self.parts.append('</' + tag + '>')
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(escape(data))
+
+
+def sanitize_prose(value):
+    parser = _Prose()
+    parser.feed(str(value))
+    parser.close()
+    return ''.join(parser.parts)
+
+
+# Card markup allowlist. Tags and attributes the engine itself emits pass through
+# byte for byte; any other "<" becomes "&lt;", so imported text can never form a
+# live tag, event handler or script. Whitespace follows the HTML tokenizer
+# (tab, LF, FF, CR, space) so this parser never sees fewer attributes than a browser.
+CARD_TAGS = frozenset({
+    'div', 'span', 'p', 'strong', 'b', 'i', 'em', 'u', 's', 'sub', 'sup', 'small', 'br', 'hr',
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
+    'ul', 'ol', 'li'})
+CARD_ATTRIBUTES = frozenset({'class', 'style', 'title', 'colspan', 'rowspan', 'data-source-id'})
+_WS = r'[ \t\n\r\f]'
+_ATTRIBUTE = (_WS + r'+([^ \t\n\r\f"\'<>/=]+)(?:' + _WS + r'*=' + _WS
+              + r'*("[^"]*"|\'[^\']*\'|[^ \t\n\r\f"\'=<>`]+))?')
+_ATTRIBUTE_RE = re.compile(_ATTRIBUTE)
+_START_TAG = re.compile(r'<([A-Za-z][A-Za-z0-9]*)((?:' + _ATTRIBUTE + r')*)' + _WS + r'*/?>')
+_END_TAG = re.compile(r'</([A-Za-z][A-Za-z0-9]*)' + _WS + r'*>')
+
+
+def _safe_attribute(name, value):
+    name = name.lower()
+    if name not in CARD_ATTRIBUTES:
+        return False
+    return not (name == 'style' and re.search(r'javascript:|expression\s*\(|@import', value, re.I))
+
+
+def sanitize_card_html(markup):
+    out = []
+    position = 0
+    while True:
+        start = markup.find('<', position)
+        if start < 0:
+            out.append(markup[position:])
+            return ''.join(out)
+        out.append(markup[position:start])
+        tag = _END_TAG.match(markup, start)
+        if not (tag and tag.group(1).lower() in CARD_TAGS):
+            tag = _START_TAG.match(markup, start)
+            if tag and not (tag.group(1).lower() in CARD_TAGS and all(
+                    _safe_attribute(name, value) for name, value in _ATTRIBUTE_RE.findall(tag.group(2)))):
+                tag = None
+        if tag:
+            out.append(tag.group(0))
+            position = tag.end()
+        else:
+            out.append('&lt;')
+            position = start + 1
+
+
+def sanitize_deck_file(path):
+    """Neutralize markup between <body> and the deck's own fit-to-card <script>."""
+    with open(path, encoding='utf-8', newline='') as source:
+        document = source.read()
+    lowered = document.lower()
+    body = lowered.find('<body>')
+    script = lowered.rfind('<script>')
+    if body < 0:
+        return
+    body += len('<body>')
+    end = script if script > body else len(document)
+    cleaned = document[:body] + sanitize_card_html(document[body:end]) + document[end:]
+    if cleaned != document:
+        with open(path, 'w', encoding='utf-8', newline='') as output:
+            output.write(cleaned)

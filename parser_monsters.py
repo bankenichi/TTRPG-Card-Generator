@@ -205,6 +205,10 @@ def _format_speed(speed_val):
     if isinstance(speed_val, dict):
         parts = []
         for k, v in speed_val.items():
+            if k == 'canHover': continue
+            if isinstance(v, bool):
+                if v: parts.append(f"{k} equal to walking speed")
+                continue
             if k == 'walk': parts.append(f"{v} ft.")
             elif k == 'choose':
                 c = v.get('from', [])
@@ -346,20 +350,8 @@ def enrich_monster(item, type_map=None, all_raw=None):
         cr_base = str(cr_raw)
         cr_lair = ""
 
-    # 3. Dynamic Lair CR Injection for older datasets missing explicit properties
-    if not cr_lair and not xp_lair and has_lair_actions:
-        try:
-            cr_lair = str(int(cr_base) + 1)
-        except ValueError:
-            pass
-
-    # 4. Resolve cross-references for XP/CR values
-    if xp_lair and not cr_lair:
-        for k, v in XP_MAP.items():
-            if str(v) == str(xp_lair):
-                cr_lair = k
-                break
-                
+    # 4. Resolve cross-references for XP/CR values. A lair CR is printed only
+    # when the data states one; 2024 stat blocks give lair XP alone.
     if cr_lair and not xp_lair:
         xp_lair = XP_MAP.get(str(cr_lair), 0)
 
@@ -390,10 +382,10 @@ def enrich_monster(item, type_map=None, all_raw=None):
     item['primary_color'] = "#8B0000"
     item['bg_color'] = "#FFEBEE"
     item['meta_left'] = f"{size_full} {typ_display}, {align_full}"
-    item['rarity_badge'] = f"CR {cr_base}"
+    item['rarity_badge'] = "CR \u2014" if cr_raw is None and not item.get('pbNote') else f"CR {cr_base}"
     
     entries = []
-    xp_base = XP_MAP.get(str(cr_base), 0)
+    xp_base = cr_raw.get('xp', XP_MAP.get(str(cr_base), 0)) if isinstance(cr_raw, dict) else XP_MAP.get(str(cr_base), 0)
     pb_val = _calculate_pb(cr_base)
 
     try:
@@ -414,10 +406,18 @@ def enrich_monster(item, type_map=None, all_raw=None):
     init_str = f"+{init_val}" if init_val >= 0 else str(init_val)
     
     # 5. Build Final CR String
+    # Summoned creatures state their bonus in words ("equals your Proficiency Bonus").
+    pb_note = str(item.get('pbNote') or '').strip()
+    pb_text = pb_note if pb_note else f"+{pb_val}"
     if cr_lair and xp_lair:
-        cr_formatted = f"{cr_base} or {cr_lair} in lair (XP {xp_base:,}, or {int(xp_lair):,} in lair; PB +{pb_val})"
+        cr_formatted = f"{cr_base} or {cr_lair} in lair (XP {xp_base:,}, or {int(xp_lair):,} in lair; PB {pb_text})"
+    elif xp_lair:
+        cr_formatted = f"{cr_base} (XP {xp_base:,}, or {int(xp_lair):,} in lair; PB {pb_text})"
+    elif cr_raw is None and not pb_note:
+        # No challenge rating in the data: print none rather than invent XP.
+        cr_formatted = "\u2014"
     else:
-        cr_formatted = f"{cr_base} (XP {xp_base:,}; PB +{pb_val})"
+        cr_formatted = f"{cr_base} (XP {xp_base:,}; PB {pb_text})"
     
     # Basic combat stats
     entries.append({"type": "item", "name": "Armor Class", "entry": _format_ac(item.get('ac'))})
@@ -477,13 +477,18 @@ def enrich_monster(item, type_map=None, all_raw=None):
                 entries.append({"type": "nested_header", "name": title})
             
             if key == 'legendary':
-                creature_name = str(item.get('name', 'the creature')).lower()
-                legendary_desc = (
-                    f"Legendary Action Uses: 3 (4 in Lair). Immediately after another creature's turn, "
-                    f"the {creature_name} can expend a use to take one of the following actions. "
-                    f"The {creature_name} regains all expended uses at the start of each of its turns."
-                )
-                entries.append(legendary_desc)
+                if item.get('legendaryHeader'):
+                    entries.extend(item['legendaryHeader'])
+                else:
+                    creature_name = str(item.get('name', 'the creature')).lower()
+                    count = item.get('legendaryActions', 3)
+                    lair = item.get('legendaryActionsLair')
+                    uses = str(count) + (f" ({lair} in Lair)" if lair is not None else "")
+                    entries.append(
+                        f"Legendary Action Uses: {uses}. Immediately after another creature's turn, "
+                        f"the {creature_name} can expend a use to take one of the following actions. "
+                        f"The {creature_name} regains all expended uses at the start of each of its turns."
+                    )
 
             if has_standard_items:
                 for act in item[key]:

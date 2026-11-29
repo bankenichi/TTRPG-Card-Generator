@@ -18,11 +18,11 @@
     </filter>
   </defs>
   <!-- Base parchment -->
-  <rect width="750" height="1050" rx="24" fill="#dfc882"/>
-  <rect width="750" height="1050" rx="24" fill="#cba94a" opacity="0.25"/>
-  <rect width="750" height="1050" rx="24" fill="url(#center-light)"/>
-  <rect width="750" height="1050" rx="24" fill="url(#vignette)"/>
-  <rect width="750" height="1050" rx="24" fill="#b89040" opacity="0.08" filter="url(#paper-noise)"/>
+  <rect width="750" height="1050" rx="0" fill="#dfc882"/>
+  <rect width="750" height="1050" rx="0" fill="#cba94a" opacity="0.25"/>
+  <rect width="750" height="1050" rx="0" fill="url(#center-light)"/>
+  <rect width="750" height="1050" rx="0" fill="url(#vignette)"/>
+  <rect width="750" height="1050" rx="0" fill="#b89040" opacity="0.08" filter="url(#paper-noise)"/>
   <!-- Outer border -->
   <rect x="18" y="18" width="714" height="1014" rx="18" fill="none" stroke="#7a5c28" stroke-width="3.5" opacity="0.55"/>
   <!-- Inner border -->
