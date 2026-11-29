@@ -17,3 +17,4 @@ install.lock
 /pdf-browser/
 /git-portable/
 /PortableGit.7z.exe
+.catalog-options.json

@@ -96,6 +96,9 @@ def get_datasets_json():
                 entry.pop("combinedFile", None)
                 if isinstance(entry.get("filters"), dict):
                     entry["filters"].pop("playtest", None)
+        # Offer only categories and filter values the installed data has (catalog_options).
+        from catalog_options import fit_catalog
+        fit_catalog(catalog, os.path.join(SCRIPT_DIR, ".catalog-options.json"))
         return json.dumps(catalog)
     return "{}"
 

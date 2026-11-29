@@ -1,5 +1,6 @@
 {
- "card_engine.py": "6ba4c1f638cf8c4ad6140949458eb03c6c215bf7fc76b5aa2329f3ee8b137410",
+ "card_engine.py": "2590e0c95904b76acee6f3c0a879f69490e1bc071f8709c4cf1ddcfd7e933229",
+ "catalog_options.py": "e911f9c5fcf071205e2643ea06ee783f0c3014f131fa11eef39a0f2805d195fc",
  "card_layout.py": "b30ecdd692ba7849eabc694c3fbaecbba003e2f0a85ea8eeaa33c621ce7167cd",
  "font_metrics.py": "be547ecf0b0efc3b3b79e5d4878c5b85bb46f92bfbb4a2ba1ef44b8716b6e77e",
  "deck_build.py": "c9ddf6420eec20a5362b54b2948d502d7056ff290aa1cbab9021707706e3f579",
