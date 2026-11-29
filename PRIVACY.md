@@ -1,6 +1,6 @@
 # Privacy policy
 
-TTRPG Card Generator by bankenichi · Updated November 10, 2026
+TTRPG Card Generator by bankenichi · Updated November 29, 2026
 
 We do not collect, sell, or track your data. There are no accounts, ads, or tracking tools.
 
@@ -12,4 +12,4 @@ You choose which files to open and where to save or share your cards.
 
 Your data stays until you remove it. On Android, clear the app's storage or uninstall it. On desktop, delete the app folder. Delete saved exports and device backups separately.
 
-Questions? [Contact bankenichi on GitHub](https://github.com/bankenichi/TTRPG-Card-Generator/issues). Please do not post private files there.
+Questions? Email [support@bankenichi.com](mailto:support@bankenichi.com). Please do not send private files.

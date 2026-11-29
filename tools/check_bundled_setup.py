@@ -72,7 +72,7 @@ def main():
                 assert '"ready": true' in request(setup) and marker.read_bytes()==b'kept'
                 privacy=request('/privacy');about=request('/about')
                 assert 'We do not collect, sell, or track your data.' in privacy
-                assert 'github.com/bankenichi/TTRPG-Card-Generator/issues' in privacy
+                assert 'mailto:support@bankenichi.com' in privacy and 'github.com/bankenichi' not in privacy
                 assert 'href="/privacy"' in about and 'href="/privacy"' in page
                 if args.platform=='desktop':
                     # The generic clone path remains functional for user-selected repos.

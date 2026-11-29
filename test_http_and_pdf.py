@@ -40,6 +40,16 @@ class HttpBoundaryTest(unittest.TestCase):
         self.assertEqual(html.count('This work includes material from the System Reference Document 5.2.1'),1)
         self.assertIn('https://www.dndbeyond.com/srd',html)
 
+    def test_privacy_page_offers_an_email_contact_not_github(self):
+        status,body=self.request('/privacy')
+        self.assertEqual(status,200)
+        html=body.decode('utf-8')
+        self.assertIn('href="mailto:support@bankenichi.com"',html)
+        self.assertNotIn('github.com/bankenichi',html)
+        markdown=(Path(__file__).resolve().parent/'PRIVACY.md').read_text(encoding='utf-8')
+        self.assertIn('support@bankenichi.com',markdown)
+        self.assertNotIn('github.com/bankenichi',markdown)
+
     def test_private_files_and_traversal_are_blocked(self):
         for path in ('/private.txt', '/.git/config', '/generators/data/../../../private.txt', '/generators/data/%2e%2e/%2e%2e/private.txt'):
             with self.subTest(path=path): self.assertEqual(self.request(path)[0], 404)
