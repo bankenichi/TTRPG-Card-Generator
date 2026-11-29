@@ -179,7 +179,7 @@
   }
   async function exportPdf(kind) {
     if(exporting){setStatus('A PDF export is already in progress.');return;}
-    exporting=true;pdfResult=null;$('export-panel').hidden=false;$('pdf-download').hidden=true;$('pdf-share').hidden=true;$('export-heading').textContent='Preparing your PDF';$('export-message').textContent='You can keep this window open while the PDF is created.';$('export-progress').removeAttribute('value');
+    exporting=true;pdfResult=null;$('export-panel').hidden=false;$('pdf-download').hidden=true;$('pdf-share').hidden=true;$('pdf-print').hidden=true;$('export-heading').textContent='Preparing your PDF';$('export-message').textContent=config.platform==='android'?'Keep the app open while the PDF is created.':'You can keep this window open while the PDF is created.';$('export-progress').removeAttribute('value');
     $('export-cards').disabled=true;$('export-backs').disabled=true;
     try {
       const job=await post('/export-pdf',{kind});
@@ -197,11 +197,13 @@
       pdfResult=result;$('export-heading').textContent='Your PDF is ready.';$('export-message').textContent=`One complete PDF · ${(result.bytes/1000000).toFixed(1)} MB · Print at 100% on Letter paper.`;
       $('pdf-download').href=result.download;$('pdf-download').download=result.download.split('/').pop();$('pdf-download').hidden=false;
       $('pdf-share').hidden=!(config.platform==='android'&&window.AndroidUI?.sharePdf);
+      $('pdf-print').hidden=!(config.platform==='android'&&window.AndroidUI?.printPdf);
       setStatus('PDF export complete.');
     } catch(error){$('export-heading').textContent='Export needs attention';$('export-message').textContent=error.message;setStatus(error.message,true);}finally{exporting=false;$('export-cards').disabled=false;$('export-backs').disabled=false;}
   }
   $('pdf-download').addEventListener('click',event=>{if(config.platform==='android'&&window.AndroidUI?.savePdf&&pdfResult){event.preventDefault();window.AndroidUI.savePdf(pdfResult.download.split('/').pop());}});
   $('pdf-share').addEventListener('click',()=>{if(pdfResult)window.AndroidUI?.sharePdf(pdfResult.download.split('/').pop());});
+  $('pdf-print').addEventListener('click',()=>{if(pdfResult)window.AndroidUI?.printPdf(pdfResult.download.split('/').pop());});
   $('category-search').addEventListener('input',renderLibrary);
   ['content','appearance'].forEach(name=>$(`${name}-tab`).addEventListener('click',()=>showSection(name)));
   document.querySelector('.section-tabs').addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const next=event.key==='Home'?'content':event.key==='End'?'appearance':$('content-tab').getAttribute('aria-selected')==='true'?'appearance':'content';showSection(next);$(`${next}-tab`).focus();}});

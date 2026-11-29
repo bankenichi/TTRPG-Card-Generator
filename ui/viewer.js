@@ -32,6 +32,9 @@
       $('viewer-status').textContent='Your complete PDF is ready.';const link=document.createElement('a');link.textContent='Save PDF';link.href=result.download;link.download=result.download.split('/').pop();
       if(config.platform==='android'&&window.AndroidUI?.savePdf)link.addEventListener('click',e=>{e.preventDefault();window.AndroidUI.savePdf(link.download);});
       $('viewer-status').append(link);
+      if(config.platform==='android')for(const [label,action] of [['Share','sharePdf'],['Print','printPdf']])if(window.AndroidUI?.[action]){
+        const button=document.createElement('button');button.textContent=label;button.className='quiet';button.addEventListener('click',()=>window.AndroidUI[action](link.download));$('viewer-status').append(' ',button);
+      }
     }catch(error){$('viewer-status').textContent=error.message;}finally{exporting=false;$('viewer-export').disabled=false;}
   });
 })();
