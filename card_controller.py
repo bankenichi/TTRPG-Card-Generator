@@ -13,11 +13,12 @@ from pdf_export import start_export, export_status
 from card_engine import generate_html, generate_backs_html
 from data_paths import (
     remap_dataset_catalog,
-    translate_served_path,
     resolve_dataset_path,
     discover_data_root,
 )
 from prerelease_sync import playtest_indexes_ready
+from render_assets import validate_custom_assets
+from safe_html import sanitize_deck_file
 
 # ---------------------------------------------------------------------------
 # ICON DIRECTORY SCANNER
@@ -93,6 +94,7 @@ def generate_html_isolated(payload, output_html_path=None):
         if result.get('card_count', 0):
             from source_labels import apply_source_labels
             apply_source_labels(output_html_path)
+            sanitize_deck_file(output_html_path)
         return result
 
     partials = []
@@ -118,6 +120,8 @@ def generate_html_isolated(payload, output_html_path=None):
                 type_counts[k] = type_counts.get(k, 0) + int(v)
             # generate_html may return early without writing a full deck
             if cc > 0 and os.path.getsize(tmp_path) > 0:
+                # The merge splits on <script>, so imported markup is made inert first.
+                sanitize_deck_file(tmp_path)
                 # Style block is large; scan the file for <body> rather than a tiny prefix.
                 with open(tmp_path, encoding="utf-8") as _hf:
                     _html = _hf.read()
@@ -132,6 +136,7 @@ def generate_html_isolated(payload, output_html_path=None):
         _merge_deck_html(mergeable, output_html_path)
         from source_labels import apply_source_labels
         apply_source_labels(output_html_path)
+        sanitize_deck_file(output_html_path)
         return {
             "card_count": total_cards,
             "item_count": total_items,
@@ -228,13 +233,24 @@ def validate_payload(payload):
         for filename in (files if isinstance(files, list) else [files]):
             if os.path.normcase(os.path.abspath(resolve_dataset_path(filename))) not in allowed:
                 raise ValueError('Select a dataset provided by this application')
+    validate_assets(payload)
     return payload
 
 
-class GeneratorRequestHandler(LocalRequestHandler):
-    def translate_path(self, path):
-        return translate_served_path(path, super().translate_path(path))
+def validate_assets(payload):
+    """Assets are bundled icon names or base64 SVG uploads, never paths or markup."""
+    selected = payload.get('selectedAssets') or {}
+    custom = payload.get('customAssets') or {}
+    if not isinstance(selected, dict) or not isinstance(custom, dict):
+        raise ValueError('Invalid deck appearance settings')
+    bundled = {f for f in (os.listdir(ICON_DIR) if os.path.isdir(ICON_DIR) else []) if f.lower().endswith('.svg')}
+    for key, name in selected.items():
+        if name not in (None, '', 'Default') and name not in bundled:
+            raise ValueError(f'Unknown {key} image')
+    validate_custom_assets({key: uri for key, uri in custom.items() if uri})
 
+
+class GeneratorRequestHandler(LocalRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path == '/export-status':

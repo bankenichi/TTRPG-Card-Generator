@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import tempfile
+import urllib.parse
 import urllib.request
 import zipfile
 from typing import Dict, List, Optional, Tuple
@@ -382,11 +383,23 @@ def _update_to_import(prerelease_dir: str, rel_files: List[str]) -> None:
     _write_json(index_path, {"readme": readme, "toImport": to_import})
 
 
+def _is_https_url(url: str) -> bool:
+    """These URLs come from the imported dataset, so only plain HTTPS is fetched."""
+    if not isinstance(url, str) or any(c.isspace() or ord(c) < 32 for c in url):
+        return False
+    parts = urllib.parse.urlsplit(url)
+    return parts.scheme == "https" and bool(parts.hostname)
+
+
 def _fetch_via_git(repo_url: str, dest_dir: str, git_cmd: str) -> bool:
+    if not _is_https_url(repo_url):
+        print("Prerelease content: git fetch skipped (repository URL is not HTTPS)")
+        return False
     try:
         import subprocess
         subprocess.run(
-            [git_cmd, "clone", "--depth", "1", repo_url, dest_dir],
+            [git_cmd, "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+             "clone", "--depth", "1", "--", repo_url, dest_dir],
             check=True,
             capture_output=True,
         )
@@ -397,10 +410,16 @@ def _fetch_via_git(repo_url: str, dest_dir: str, git_cmd: str) -> bool:
 
 
 def _fetch_via_zip(zip_url: str, dest_dir: str) -> bool:
+    if not _is_https_url(zip_url):
+        print("Prerelease content: zip fetch skipped (archive URL is not HTTPS)")
+        return False
     try:
         os.makedirs(dest_dir, exist_ok=True)
         zip_path = os.path.join(dest_dir, "_archive.zip")
-        urllib.request.urlretrieve(zip_url, zip_path)
+        from verified_srd import _HttpsRedirectHandler
+        opener = urllib.request.build_opener(_HttpsRedirectHandler())
+        with opener.open(zip_url, timeout=60) as response, open(zip_path, "wb") as output:
+            shutil.copyfileobj(response, output)
         with zipfile.ZipFile(zip_path, "r") as zf:
             from data_install import safe_extract
             safe_extract(zf, dest_dir)

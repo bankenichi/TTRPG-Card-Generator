@@ -19,7 +19,6 @@ from data_paths import (
     GENERATORS_DIR,
     DEFAULT_DATA_DIR as DATA_DIR,
     is_data_ready,
-    translate_served_path,
 )
 from prerelease_sync import sync_prerelease_content
 from verified_srd import install_bundled_srd
@@ -84,9 +83,6 @@ def extract_zip_data(zip_bytes):
 
 
 class LauncherRequestHandler(LocalRequestHandler):
-    def translate_path(self, path):
-        return translate_served_path(path, super().translate_path(path))
-
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path == '/':
