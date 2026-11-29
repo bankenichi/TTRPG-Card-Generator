@@ -173,7 +173,7 @@ def export_status(job_id):
 
 
 # Shared with the Android exporter, which runs the same checks on its own sheets.
-from pdf_pages import compact_pdf, content_hash as _content_hash, verify_page as _verify_page
+from pdf_pages import compact_pdf, content_hash as _content_hash, verify_page as _verify_page, verify_positions
 
 
 def _merge_parts(parts, output):
@@ -219,6 +219,7 @@ def _unzoomed(layouts):
         for card in sheet['cards']:
             card['bounds'] = scale(card['bounds'])
             card['elements'] = [scale(bounds) for bounds in card['elements']]
+            card['lines'] = [scale(bounds) for bounds in card.get('lines', [])]
             if 'characters' in card:
                 card['characters'] = [[item[0]] + scale(item[1:]) for item in card['characters']]
     return layouts
@@ -309,6 +310,8 @@ def _render_sheets(job, progress=None):
                         if tuple(map(float,reader.pages[0].mediabox)) != (0.0,0.0,612.0,792.0):
                             raise ValueError('PDF sheet dimensions differ from Letter paper')
                         layout=before[0]
+                        # Printing lays the sheet out again; the glyphs must be on the lines that were fitted and checked.
+                        verify_positions(reader.pages[0],layout,sheet)
                         record={'sheet':sheet,'cards':len(layout['cards']),
                             'text_signature':text_signature(''.join(card['text'] for card in layout['cards'])),
                             'layout_sha256':hashlib.sha256(json.dumps(layout,sort_keys=True).encode()).hexdigest(),'layout_unchanged':True,
@@ -354,6 +357,28 @@ def _launch_worker(mode,job_path):
             cwd=ROOT,stdout=log,stderr=log,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
 
 
+def _stop_tree(process):
+    """Stop a worker and the Chromium it started.
+
+    Chromium inherits the worker's log file. Stopping only the worker leaves
+    Chromium running for a moment with that file open, and on Windows an open
+    file cannot be deleted, so the working folder would stay behind.
+    """
+    if os.name=='nt':
+        subprocess.run(['taskkill','/PID',str(process.pid),'/T','/F'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                       creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    if process.poll() is None:process.terminate()
+
+
+def _remove_work(work):
+    """Delete the working folder, allowing a few seconds for stopped processes to let go of their files."""
+    deadline=time.monotonic()+10
+    while True:
+        shutil.rmtree(work,ignore_errors=True)
+        if not work.exists() or time.monotonic()>deadline:return
+        time.sleep(0.2)
+
+
 def _ranges(total,parts):
     """Split range(total) into `parts` contiguous runs of nearly equal length."""
     size,extra=divmod(total,parts);start=0;runs=[]
@@ -388,7 +413,7 @@ def _run_workers(mode,jobs,stall_seconds,tick=None):
         return [results[index] for index in range(len(jobs))]
     finally:
         for process in processes.values():
-            if process.poll() is None:process.terminate()
+            if process.poll() is None:_stop_tree(process)
         for process in processes.values():
             try:process.wait(timeout=10)
             except subprocess.TimeoutExpired:
@@ -453,7 +478,7 @@ def render_pdf(files, output, progress=None, evidence_dir=None, evidence_sheets=
         return result
     finally:
         # Finished, failed or interrupted: the working folder never outlives the export.
-        shutil.rmtree(work,ignore_errors=True)
+        _remove_work(work)
 
 
 def _run_job(path):

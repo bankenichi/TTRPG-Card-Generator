@@ -21,7 +21,14 @@ CAPTURE_LAYOUT = r"""includeCharacters => [...document.querySelectorAll('.page')
     const card=slot.querySelector('.card')||slot;
     const result={bounds:bounds(card),title:card.querySelector('.title')?.innerText||'',text:card.innerText,
       landscape:card.classList.contains('landscape'),
-      elements:[...card.querySelectorAll('.title,.meta,.content-inner p,th,td,li,.card-footer')].map(e=>bounds(e))};
+      elements:[...card.querySelectorAll('.title,.meta,.content-inner p,th,td,li,.card-footer')].map(e=>bounds(e)),lines:[]};
+    // One box per line of each piece of text: where the printed glyphs have to be.
+    const texts=document.createTreeWalker(card,NodeFilter.SHOW_TEXT),span=document.createRange();let piece;
+    while(piece=texts.nextNode()){
+      if(!/\S/.test(piece.data))continue;
+      span.selectNodeContents(piece);
+      for(const r of span.getClientRects())if(r.width&&r.height)result.lines.push([r.x-origin.x,r.y-origin.y,r.width,r.height].map(round));
+    }
     if(includeCharacters){
       result.characters=[];
       const walker=document.createTreeWalker(card,NodeFilter.SHOW_TEXT),range=document.createRange();let node;
@@ -70,7 +77,14 @@ html,body{margin:0!important;padding:0!important;background:white!important}
 .page:last-of-type{break-after:auto!important;page-break-after:auto!important}
 .deck-navigation{display:none!important}
 *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
+.content-inner,.content-inner *{orphans:1!important;widows:1!important}
 """
+# The last rule: left to its defaults (two lines each), a browser may break a
+# two-column card's text differently when it prints than it did on screen. On
+# screen the WebView lets a paragraph leave one line in a column when that is
+# what fits; printing, it holds two lines together, the column grows by a line
+# and the card's last line is cut off. With the rule both agree, and
+# pdf_pages.verify_positions checks that they did.
 
 
 FIT_CARDS = """async()=>{

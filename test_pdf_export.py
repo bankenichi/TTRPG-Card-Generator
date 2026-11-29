@@ -188,6 +188,26 @@ class CleanupTest(unittest.TestCase):
                 self.assertFalse(snapshot.exists())
 
 
+class RealFailureTest(unittest.TestCase):
+    def test_refused_sheet_stops_the_other_workers_and_leaves_no_folder(self):
+        # A stopped worker's Chromium outlives it for a moment and still holds
+        # the worker's log file open; the working folder has to go all the same.
+        from card_engine import generate_html
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            items = [{'name': f'Focus {n}', 'entries': [f'Rule {n} lets the bearer successfully cast instantaneous spells. ' * 4]} for n in range(70)]
+            (root / 'fixture.json').write_text(json.dumps({'item': items}), encoding='utf-8')
+            generate_html({'datasets': [{'file': str(root / 'fixture.json')}]}, str(root / 'deck.html'))
+            deck = (root / 'deck.html').read_text(encoding='utf-8')
+            # The first card's text can no longer wrap, so it is wider than its card at any size.
+            spoiled = deck.replace('<p>', '<p style="white-space:nowrap">', 1)
+            self.assertNotEqual(spoiled, deck)
+            (root / 'deck.html').write_text(spoiled, encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'overflows its rendered bounds: Focus 0'):
+                pdf_export.render_pdf([root / 'deck.html'], root / 'deck.pdf', max_workers=4)
+            self.assertEqual([path.name for path in root.iterdir() if path.name.startswith('.render-') or path.suffix == '.pdf'], [])
+
+
 class RealBrowserTest(unittest.TestCase):
     """End to end with the bundled Chromium, on a deck from the real engine."""
     @classmethod

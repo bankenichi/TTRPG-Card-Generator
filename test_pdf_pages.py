@@ -125,6 +125,68 @@ class VerifyPageTest(unittest.TestCase):
             pdf_pages.verify_page(other, self.record(''))
 
 
+class GlyphPositionTest(unittest.TestCase):
+    """The PDF must draw its text where the fitted HTML laid out its lines."""
+    # Chromium's frame: 0.24 pt per unit, y downwards from the top of the Letter page.
+    FRAME = b'.24 0 0 -.24 0 792 cm\n'
+
+    def test_origins_follow_nested_transforms_and_line_moves(self):
+        page = page_with(self.FRAME + b'q\n3.125 0 0 3.125 150 75 cm\nBT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n<0024> Tj\n5 0 Td <0025> Tj\n4 0 Td <0026> Tj\nET\nQ\n'
+                         b'q\n0 -3.125 3.125 0 300 1125 cm\nBT\n/F1 9 Tf\n1 0 0 -1 10 20 Tm\n<0024> Tj\n6 0 Td <0025> Tj\nET\nQ\n')
+        # Sheet pixels: (150 + 3.125 * x) * 0.24 / 0.75, and the same for y.
+        self.assertEqual([(round(x, 3), round(y, 3)) for x, y in pdf_pages.glyph_origins(page)],
+                         [(64.0, 44.0), (69.0, 44.0), (73.0, 44.0), (116.0, 350.0), (116.0, 344.0)])
+
+    def test_text_drawn_inside_a_form_is_placed_through_the_forms_frame(self):
+        page = page_with(self.FRAME + b'q\n3.125 0 0 3.125 0 0 cm\n/X1 Do\nQ\n', forms={'X1': b'BT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n<0024> Tj\nET\n'})
+        self.assertEqual([(round(x, 3), round(y, 3)) for x, y in pdf_pages.glyph_origins(page)], [(16.0, 20.0)])
+
+    def test_positions_it_cannot_follow_are_not_guessed(self):
+        for content in (b'BT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n(A) Tj\nET\n',                    # literal string
+                        b'BT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n<0024> Tj\n<0025> Tj\nET\n',       # second glyph placed by the font's width
+                        b'BT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n[<0024> -20 <0025>] TJ\n<0026> Tj\nET\n',
+                        b'BT\n/F1 9 Tf\n2 Tc\n1 0 0 -1 16 20 Tm\n<0024> Tj\nET\n',             # spacing operators
+                        b'BT\n/F1 9 Tf\n<0024> Tj\nET\n'):                                    # no position given
+            with self.subTest(content=content):
+                self.assertIsNone(pdf_pages.glyph_origins(page_with(self.FRAME + content)))
+
+    def test_glyph_after_a_ligature_rides_on_the_positions_around_it(self):
+        # Chromium lets the glyph after a ligature follow by the ligature's width. Its place
+        # cannot be known without the font, so it is left out; the rest of its line is still checked.
+        run = b''.join(b'%d 0 Td <0024> Tj\n' % 5 for _ in range(30))
+        page = page_with(self.FRAME + b'BT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n<0024> Tj\n' + run +
+                         b'/Span<</ActualText (ff) >> BDC\n5 0 Td <0387> Tj\nEMC\n<0025> Tj\n9 0 Td <0026> Tj\nET\n')
+        self.assertEqual(len(pdf_pages.glyph_origins(page)), 33)
+        # More than an occasional unplaced glyph means the page is not written the way this check understands.
+        loose = b''.join(b'5 0 Td <0024> Tj\n<0025> Tj\n' for _ in range(6))
+        self.assertIsNone(pdf_pages.glyph_origins(page_with(self.FRAME + b'BT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n' + loose + b'ET\n')))
+
+    def sheet(self, lines):
+        return {'width': 816, 'height': 1056, 'cards': [{'lines': lines}]}
+
+    def test_glyphs_inside_their_lines_pass(self):
+        page = page_with(self.FRAME + b'q\n3.125 0 0 3.125 150 75 cm\nBT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n<0024> Tj\n5 0 Td <0025> Tj\n4 0 Td <0026> Tj\nET\nQ\n')
+        pdf_pages.verify_positions(page, self.sheet([[64, 35, 14, 12]]), 7)
+
+    def test_line_that_moved_fails_both_ways(self):
+        page = page_with(self.FRAME + b'q\n3.125 0 0 3.125 150 75 cm\nBT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n<0024> Tj\n5 0 Td <0025> Tj\nET\n'
+                         b'BT\n/F1 9 Tf\n1 0 0 -1 16 32 Tm\n<0026> Tj\nET\nQ\n')
+        pdf_pages.verify_positions(page, self.sheet([[64, 35, 14, 12], [64, 47, 6, 12]]), 7)
+        # The HTML had the third letter on the first line: a glyph with no line, and a line with no glyph.
+        with self.assertRaisesRegex(ValueError, 'sheet 7.*1 glyph'):
+            pdf_pages.verify_positions(page, self.sheet([[64, 35, 14, 12]]), 7)
+        with self.assertRaisesRegex(ValueError, 'sheet 7.*1 line'):
+            pdf_pages.verify_positions(page, self.sheet([[64, 35, 14, 12], [64, 47, 6, 12], [64, 59, 20, 12]]), 7)
+        # A word pushed along its own line ends up past the line's end.
+        with self.assertRaisesRegex(ValueError, 'sheet 7'):
+            pdf_pages.verify_positions(page, self.sheet([[64, 35, 3, 12], [64, 47, 6, 12]]), 7)
+
+    def test_page_whose_positions_cannot_be_followed_fails(self):
+        page = page_with(self.FRAME + b'BT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n(A) Tj\nET\n')
+        with self.assertRaisesRegex(ValueError, 'cannot be checked'):
+            pdf_pages.verify_positions(page, self.sheet([[16, 10, 6, 12]]), 2)
+
+
 class RealSheetTest(unittest.TestCase):
     """What Chromium really writes, tables, bold, italics and ligatures included."""
     def test_fast_reader_agrees_with_the_full_reader_on_a_printed_deck(self):
@@ -146,6 +208,46 @@ class RealSheetTest(unittest.TestCase):
                 self.assertEqual(text_signature(fast), text_signature(page.extract_text()))
                 self.assertEqual(text_signature(fast), record['text_signature'])
             self.assertIn('OFFICER 9', pdf_pages.page_text(reader.pages[1]).upper())
+
+    def test_printed_glyphs_sit_on_the_fitted_lines_and_a_moved_paragraph_is_caught(self):
+        from card_engine import generate_html
+        from deck_output import split_document
+        from playwright.sync_api import sync_playwright
+        from pdf_layout import CAPTURE_LAYOUT, FIT_CARDS, PRINT_SHEET_CSS
+        from render_assets import font_css
+        import pdf_export
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            long = 'The affable officer offers fine coffee to every visitor of the keep. ' * 9
+            items = [{'name': f'Officer {n}', 'entries': [long, long, {'type': 'table', 'colLabels': ['Effect', 'Result'], 'rows': [['Staff', '2d6 fire']]}]}
+                     for n in range(4)]
+            (root / 'fixture.json').write_text(json.dumps({'item': items}), encoding='utf-8')
+            generate_html({'datasets': [{'file': str(root / 'fixture.json')}]}, str(root / 'deck.html'))
+            head, sheets, tail = split_document((root / 'deck.html').read_text(encoding='utf-8'))
+            fonts = font_css()
+            with sync_playwright() as driver:
+                browser = driver.chromium.launch(channel='chromium', headless=True)
+                try:
+                    page = browser.new_context(viewport={'width': 816, 'height': 1056}).new_page()
+                    page.route('**/*', lambda route: route.fulfill(status=200, content_type='text/css', body=fonts)
+                               if route.request.url.startswith('https://fonts.googleapis.com/') else route.abort())
+                    page.emulate_media(media='screen')
+                    page.set_content(head + sheets[0] + tail, wait_until='load')
+                    page.add_style_tag(content=PRINT_SHEET_CSS + 'html{zoom:%d}' % pdf_export.LAYOUT_ZOOM)
+                    page.evaluate(FIT_CARDS)
+                    fitted = pdf_export._unzoomed(page.evaluate(CAPTURE_LAYOUT, False))[0]
+                    self.assertGreater(sum(len(card['lines']) for card in fitted['cards']), 40)
+                    options = dict(format='Letter', print_background=True, prefer_css_page_size=True, scale=1 / pdf_export.LAYOUT_ZOOM,
+                                   margin={'top': '0', 'right': '0', 'bottom': '0', 'left': '0'}, tagged=False, outline=False)
+                    printed = PdfReader(io.BytesIO(page.pdf(**options))).pages[0]
+                    pdf_pages.verify_positions(printed, fitted, 1)
+                    # The same sheet printed after one paragraph moved down by a line no longer matches what was fitted.
+                    page.evaluate("document.querySelector('.content-inner p').style.paddingTop = '1.3em'")
+                    moved = PdfReader(io.BytesIO(page.pdf(**options))).pages[0]
+                    with self.assertRaisesRegex(ValueError, 'not where the fitted HTML put it on sheet 1'):
+                        pdf_pages.verify_positions(moved, fitted, 1)
+                finally:
+                    browser.close()
 
 
 if __name__ == '__main__':
