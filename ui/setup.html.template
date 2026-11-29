@@ -4,7 +4,7 @@
 <header class="topbar"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">T</span><span class="brand-name">TTRPG Card Generator</span></a><span class="badge">Data setup</span></header>
 <main class="setup-page">
 <div class="eyebrow">Your collection, your choice</div><h1>Bring your library<br>to the table.</h1>
-<p class="setup-intro">Start with the included, free SRD 5.2.1 library, or connect your own compatible data. Your content stays on this device.</p>
+<p class="setup-intro">Start with the included, free SRD 5.2.1 library for 5th edition (2024 rules), or connect your own compatible data. Your content stays on this device.</p>
 <section id="ready-panel" class="ready-banner" hidden><div><strong>Your data is ready.</strong><div class="help">Open the workbench or replace your data source below.</div></div><button id="launch-button" class="primary">Open workbench →</button></section>
 <button id="manage-button" class="quiet" hidden>Manage data source</button>
 <div id="import-panels">
