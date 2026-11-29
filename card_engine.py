@@ -539,6 +539,150 @@ def footer_rows(item):
     return rows
 
 
+class DatasetState:
+    """What loading datasets gathers for enrichment: base items, type and property names, raw lookups."""
+    def __init__(self):
+        self.base_data_list = []
+        self.raw_dict = {}
+        self.type_map = {}
+        self.prop_map = {}
+        self.item_entry_dict = {}
+        self.all_raw_global = []
+
+
+def load_dataset_entries(ds_info, state):
+    """(primary file, normalized entries) of one dataset request: the best source of each name, unfiltered.
+
+    generate_html builds its cards from these, and catalog_options lists filter values from them,
+    so a filter option shown in the workbench always matches entries the deck would contain.
+    """
+    dataset_files = ds_info['file'] if isinstance(ds_info['file'], list) else [ds_info['file']]
+    dataset_files = [resolve_dataset_path(f) for f in dataset_files]
+    primary_file = dataset_files[0]
+
+    raw_items = []
+    for dataset_filename in dataset_files:
+        raw_items.extend(get_dataset_items(dataset_filename))
+
+    base_file = os.path.join(os.path.dirname(os.path.abspath(primary_file)), 'items-base.json')
+    base_items = get_dataset_items(base_file) if os.path.exists(base_file) else []
+    state.base_data_list.extend(base_items)
+
+    magic_file = os.path.join(os.path.dirname(os.path.abspath(primary_file)), 'magicvariants.json')
+    magic_items = get_dataset_items(magic_file) if os.path.exists(magic_file) else []
+
+    all_raw = raw_items + base_items + magic_items
+    state.all_raw_global.extend(all_raw)
+
+    supplemental_data = {}
+    for raw in all_raw:
+        if isinstance(raw, dict) and not raw.get('_data_type'):
+            for src_key, items_dict in raw.items():
+                if isinstance(items_dict, dict):
+                    for item_name, item_props in items_dict.items():
+                        if isinstance(item_props, dict):
+                            i_key = item_name.lower().strip()
+                            if i_key not in supplemental_data:
+                                supplemental_data[i_key] = {}
+                            for k, v in item_props.items():
+                                if isinstance(v, list):
+                                    supplemental_data[i_key].setdefault(k, []).extend(v)
+                                else:
+                                    supplemental_data[i_key][k] = v
+
+    for base in base_items:
+        if not isinstance(base, dict): continue
+        if base.get('_data_type') == 'itemType':
+            abbr = base.get('abbreviation', '').split('|')[0].strip().upper()
+            name = base.get('name', '').strip()
+            if abbr and name: state.type_map[abbr] = name
+        elif base.get('_data_type') == 'itemProperty':
+            abbr = base.get('abbreviation', '').split('|')[0].strip().upper()
+            name = base.get('name', '').strip()
+            if not name and base.get('entries') and isinstance(base['entries'], list) and len(base['entries']) > 0:
+                first_entry = base['entries'][0]
+                if isinstance(first_entry, dict) and first_entry.get('name'):
+                    name = first_entry.get('name')
+            if abbr and name: state.prop_map[abbr] = name
+
+    for base in base_items:
+        if not isinstance(base, dict): continue
+        if base.get('_data_type') == 'itemEntry' and 'entriesTemplate' in base:
+            n = base.get('name', '').lower().strip()
+            s = str(base.get('source', '')).lower().strip()
+            if n:
+                state.item_entry_dict[(n, s)] = base
+                state.item_entry_dict[n] = base
+
+    for item in all_raw:
+        if not isinstance(item, dict): continue
+        if 'name' in item:
+            n, s = item['name'].lower().strip(), str(item.get('source', '')).lower().strip()
+            state.raw_dict[(n, s)] = item; state.raw_dict[n] = item
+
+    is_items_dataset = 'items' in os.path.basename(primary_file).lower()
+    primary_raw_items = get_dataset_items(primary_file)
+    items_to_process = all_raw if is_items_dataset else primary_raw_items
+
+    from parser_utils import META_ONLY_DTYPES
+    meta_types = META_ONLY_DTYPES
+
+    ds_best = {}  
+    for item in items_to_process:
+        if not isinstance(item, dict): continue
+        if item.get('_data_type') in meta_types: continue
+
+        resolved_item = resolve_copy(item, state.raw_dict)
+        norm_item = normalize_item(resolved_item, state.raw_dict, state.item_entry_dict)
+        if not norm_item: continue
+
+        src = norm_item['source']
+        name_key = norm_item.get('name', '').lower().strip()
+        dtype = norm_item.get('_data_type', '')
+        current_priority = get_source_priority(src)
+
+        priority_hook = SOURCE_PRIORITY_OVERRIDES.get(dtype)
+        if priority_hook:
+            override = priority_hook(src)
+            if override is not None:
+                current_priority = override
+
+        pre_filter_hook = PRE_FILTER_HOOKS.get(dtype)
+        if pre_filter_hook:
+            pre_filter_hook(norm_item, primary_file, all_raw)
+
+        if name_key not in ds_best or current_priority < ds_best[name_key][0]:
+            ds_best[name_key] = (current_priority, norm_item)
+    return primary_file, [norm_item for _, norm_item in ds_best.values()]
+
+
+def filter_values(norm_item, f_key):
+    """The values of an entry that a filter on f_key compares (case-insensitively), as strings."""
+    if f_key == 'rarity':
+        item_val = str(norm_item.get('rarity', '')).lower().strip()
+        return [item_val if item_val in {'common', 'uncommon', 'rare', 'very rare', 'legendary', 'artifact'} else 'none']
+    if f_key == 'attunement':
+        req = norm_item.get('reqAttune')
+        if req is None and isinstance(norm_item.get('inherits'), dict):
+            req = norm_item['inherits'].get('reqAttune')
+        return ['yes' if req else 'no']
+    if f_key == 'name':
+        return [str(n) for n in (norm_item.get('filter_class_name') or [norm_item.get('name', '')])]
+    item_val = norm_item.get(f_key)
+    return [str(v) for v in item_val] if isinstance(item_val, list) else [str(item_val)]
+
+
+def entry_passes(norm_item, filters):
+    """True when, for every filter with allowed values, one of the entry's values is allowed."""
+    for f_key, allowed in filters.items():
+        if not allowed:
+            continue
+        allowed_upper = {str(v).upper() for v in allowed}
+        if not any(value.upper() in allowed_upper for value in filter_values(norm_item, f_key)):
+            return False
+    return True
+
+
 def generate_html(payload, output_html_path=None):
     if output_html_path is None:
         output_html_path = "Custom_Deck_Cards.html"
@@ -547,156 +691,20 @@ def generate_html(payload, output_html_path=None):
     selected_assets = payload.get('selectedAssets', {})
     
     items = []
-    base_data_list = []
-    raw_dict = {}
-    type_map = {}
-    prop_map = {}
-    item_entry_dict = {}
-    all_raw_global = []
-
+    state = DatasetState()
     datasets_req = payload.get('datasets', [])
     if not datasets_req: return {"card_count": 0}
 
     for ds_info in datasets_req:
-        dataset_files = ds_info['file'] if isinstance(ds_info['file'], list) else [ds_info['file']]
-        dataset_files = [resolve_dataset_path(f) for f in dataset_files]
-        primary_file = dataset_files[0]
+        primary_file, entries = load_dataset_entries(ds_info, state)
         filters = ds_info.get('filters', {})
-
-        raw_items = []
-        for dataset_filename in dataset_files:
-            raw_items.extend(get_dataset_items(dataset_filename))
-
-        base_file = os.path.join(os.path.dirname(os.path.abspath(primary_file)), 'items-base.json')
-        base_items = get_dataset_items(base_file) if os.path.exists(base_file) else []
-        base_data_list.extend(base_items)
-
-        magic_file = os.path.join(os.path.dirname(os.path.abspath(primary_file)), 'magicvariants.json')
-        magic_items = get_dataset_items(magic_file) if os.path.exists(magic_file) else []
-
-        all_raw = raw_items + base_items + magic_items
-        all_raw_global.extend(all_raw)
-
-        supplemental_data = {}
-        for raw in all_raw:
-            if isinstance(raw, dict) and not raw.get('_data_type'):
-                for src_key, items_dict in raw.items():
-                    if isinstance(items_dict, dict):
-                        for item_name, item_props in items_dict.items():
-                            if isinstance(item_props, dict):
-                                i_key = item_name.lower().strip()
-                                if i_key not in supplemental_data:
-                                    supplemental_data[i_key] = {}
-                                for k, v in item_props.items():
-                                    if isinstance(v, list):
-                                        supplemental_data[i_key].setdefault(k, []).extend(v)
-                                    else:
-                                        supplemental_data[i_key][k] = v
-
-        for base in base_items:
-            if not isinstance(base, dict): continue
-            if base.get('_data_type') == 'itemType':
-                abbr = base.get('abbreviation', '').split('|')[0].strip().upper()
-                name = base.get('name', '').strip()
-                if abbr and name: type_map[abbr] = name
-            elif base.get('_data_type') == 'itemProperty':
-                abbr = base.get('abbreviation', '').split('|')[0].strip().upper()
-                name = base.get('name', '').strip()
-                if not name and base.get('entries') and isinstance(base['entries'], list) and len(base['entries']) > 0:
-                    first_entry = base['entries'][0]
-                    if isinstance(first_entry, dict) and first_entry.get('name'):
-                        name = first_entry.get('name')
-                if abbr and name: prop_map[abbr] = name
-
-        for base in base_items:
-            if not isinstance(base, dict): continue
-            if base.get('_data_type') == 'itemEntry' and 'entriesTemplate' in base:
-                n = base.get('name', '').lower().strip()
-                s = str(base.get('source', '')).lower().strip()
-                if n:
-                    item_entry_dict[(n, s)] = base
-                    item_entry_dict[n] = base
-
-        for item in all_raw:
-            if not isinstance(item, dict): continue
-            if 'name' in item:
-                n, s = item['name'].lower().strip(), str(item.get('source', '')).lower().strip()
-                raw_dict[(n, s)] = item; raw_dict[n] = item
-
-        is_items_dataset = 'items' in os.path.basename(primary_file).lower()
-        primary_raw_items = get_dataset_items(primary_file)
-        items_to_process = all_raw if is_items_dataset else primary_raw_items
-
-        from parser_utils import META_ONLY_DTYPES
-        meta_types = META_ONLY_DTYPES
-
-        ds_best = {}  
-        for item in items_to_process:
-            if not isinstance(item, dict): continue
-            if item.get('_data_type') in meta_types: continue
-
-            resolved_item = resolve_copy(item, raw_dict)
-            norm_item = normalize_item(resolved_item, raw_dict, item_entry_dict)
-            if not norm_item: continue
-
-            src = norm_item['source']
-            name_key = norm_item.get('name', '').lower().strip()
-            dtype = norm_item.get('_data_type', '')
-            current_priority = get_source_priority(src)
-
-            priority_hook = SOURCE_PRIORITY_OVERRIDES.get(dtype)
-            if priority_hook:
-                override = priority_hook(src)
-                if override is not None:
-                    current_priority = override
-
-            pre_filter_hook = PRE_FILTER_HOOKS.get(dtype)
-            if pre_filter_hook:
-                pre_filter_hook(norm_item, primary_file, all_raw)
-
-            if name_key not in ds_best or current_priority < ds_best[name_key][0]:
-                ds_best[name_key] = (current_priority, norm_item)
-
-        for name_key, (_, norm_item) in ds_best.items():
-            passed_filters = True
-            for f_key, f_allowed_values in filters.items():
-                if not f_allowed_values: continue
-
-                if f_key == 'level':
-                    item_val = norm_item.get(f_key)
-                    if str(item_val) not in map(str, f_allowed_values): passed_filters = False
-
-                elif f_key == 'rarity':
-                    item_val = str(norm_item.get('rarity', '')).lower().strip()
-                    _known_rarities = {'common', 'uncommon', 'rare', 'very rare', 'legendary', 'artifact'}
-                    if item_val not in _known_rarities:
-                        item_val = 'none'
-                    if item_val not in [v.lower() for v in f_allowed_values]: passed_filters = False
-
-                elif f_key == 'attunement':
-                    req = norm_item.get('reqAttune')
-                    if req is None and isinstance(norm_item.get('inherits'), dict):
-                        req = norm_item['inherits'].get('reqAttune')
-                    attune_val = 'yes' if req else 'no'
-                    if attune_val not in [v.lower() for v in f_allowed_values]: passed_filters = False
-
-                elif f_key == 'name':
-                    name_candidates = norm_item.get('filter_class_name') or [norm_item.get('name', '')]
-                    allowed_upper = [str(v).upper() for v in f_allowed_values]
-                    if not any(str(n).upper() in allowed_upper for n in name_candidates):
-                        passed_filters = False
-
-                else:
-                    item_val = norm_item.get(f_key)
-                    if isinstance(item_val, list):
-                        if not any(str(v).upper() in [str(av).upper() for av in f_allowed_values] for v in item_val):
-                            passed_filters = False
-                    else:
-                        if str(item_val).upper() not in [str(v).upper() for v in f_allowed_values]: passed_filters = False
-
-            if not passed_filters: continue
+        for norm_item in entries:
+            if not entry_passes(norm_item, filters): continue
             norm_item['_origin_file'] = primary_file
             items.append(norm_item)
+
+    base_data_list, raw_dict, type_map = state.base_data_list, state.raw_dict, state.type_map
+    prop_map, all_raw_global = state.prop_map, state.all_raw_global
 
     if not items: return {"card_count": 0}
 

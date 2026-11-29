@@ -68,13 +68,26 @@ class FontTest(unittest.TestCase):
         kind, css = render_assets.font_response('https://fonts.googleapis.com/css2?family=Open+Sans')
         self.assertEqual(kind, 'text/css')
         addresses = set(re.findall(r'url\((https://fonts\.gstatic\.com/[^)]+)\)', css.decode('utf-8')))
-        self.assertEqual(len(addresses), 4)                                # regular, bold, italic, bold italic
+        self.assertEqual(len(addresses), 5)                                # regular, bold, italic, bold italic, card suits
         for address in addresses:
             kind, data = render_assets.font_response(address)
             self.assertEqual((kind, data[:4]), ('font/ttf', b'\x00\x01\x00\x00'))
         self.assertEqual(set(render_assets.font_files()), addresses)
         self.assertIsNone(render_assets.font_response('https://example.com/font.ttf'))
-        self.assertNotIn('base64', css.decode('utf-8'))                    # 136 faces share four files
+        self.assertNotIn('base64', css.decode('utf-8'))                    # 272 faces share five files
+
+    def test_card_suits_come_from_a_bundled_font_in_every_family(self):
+        # Open Sans has no suits; left to the system, Windows draws black symbols and Android wider
+        # colour emoji, and the deck's tables wrap differently (Deck of Many Things, Deck of Miscellany).
+        css = render_assets.font_css()
+        (suits,) = [face for face in render_assets.fallback_faces() if face['range'] == 'U+2660-2667']
+        self.assertEqual(suits['data'][:4], b'\x00\x01\x00\x00')
+        families = ['Open Sans'] + [render_assets.pinned_family(size) for size in render_assets.PINNED_SIZES]
+        for family in families:
+            for style, weight in (('normal', '400'), ('normal', '700'), ('italic', '400'), ('italic', '700')):
+                rule = "@font-face{font-family:'%s';font-style:%s;font-weight:%s;src:url(%s) format('truetype');unicode-range:U+2660-2667;" % (
+                    family, style, weight, suits['url'])
+                self.assertIn(rule, css, (family, style, weight))
 
     def test_bold_italic_is_a_real_face(self):
         # Without one, each browser build fakes it its own way (a slanted bold or an emboldened italic).
@@ -85,7 +98,8 @@ class FontTest(unittest.TestCase):
         rule = re.compile(r"@font-face\{font-family:'Open Sans ([0-9.]+)px';font-style:(\w+);font-weight:(\d+);.*?"
                           r"ascent-override:([0-9.]+)%;descent-override:([0-9.]+)%;line-gap-override:0%;\}")
         found = rule.findall(css)
-        self.assertEqual(len(found), len(render_assets.PINNED_SIZES) * 4)
+        # Open Sans and each fallback font, all with the same whole-pixel metrics.
+        self.assertEqual(len(found), len(render_assets.PINNED_SIZES) * 4 * (1 + len(render_assets.fallback_faces())))
         metrics = {(face['style'], face['weight']): face['metrics'] for face in render_assets.font_faces()}
         for size, style, weight, ascent, descent in found:
             size, ascent, descent = float(size), float(ascent) / 100 * float(size), float(descent) / 100 * float(size)

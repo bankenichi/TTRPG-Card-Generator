@@ -11,6 +11,7 @@ FONT_STYLESHEET_HOST = 'https://fonts.googleapis.com/'
 # Font sizes the fit script may give an element: quarter pixels from 4px to 12px.
 PINNED_SIZES = tuple(quarter / 4 for quarter in range(16, 49))
 _faces = None
+_fallbacks = None
 
 
 def _vertical_metrics(data):
@@ -30,11 +31,28 @@ def font_faces():
     if _faces is None:
         loaded = []
         for face in json.loads((ROOT / 'fonts' / 'manifest.json').read_text(encoding='utf-8')):
+            if face.get('fallback'):
+                continue
             data = (ROOT / 'fonts' / face['file']).read_bytes()
             loaded.append({'style': face['style'], 'weight': face['weight'], 'url': face['url'], 'data': data,
                            'metrics': _vertical_metrics(data)})
         _faces = loaded
     return _faces
+
+
+def fallback_faces():
+    """Bundled fonts for characters Open Sans lacks: the address, the bytes and the unicode-range they serve.
+
+    Without them each browser draws such a character with a font of its own system (the card
+    suits come out as small black symbols on Windows and as colour emoji, wider, on Android),
+    so the same sheet lays out differently.
+    """
+    global _fallbacks
+    if _fallbacks is None:
+        _fallbacks = [{'url': face['url'], 'range': face['fallback'], 'data': (ROOT / 'fonts' / face['file']).read_bytes()}
+                      for face in json.loads((ROOT / 'fonts' / 'manifest.json').read_text(encoding='utf-8'))
+                      if face.get('fallback')]
+    return _fallbacks
 
 
 def pinned_family(size):
@@ -61,10 +79,20 @@ def font_css():
             face['style'], face['weight'], face['url'])
         rules.append("@font-face{font-family:'Open Sans';%s}" % source)
         ascent, descent = face['metrics']
+        # The fallback fonts join each family for their own characters only, with the Open Sans
+        # face's line metrics, so a line holding one of them is as tall as any other line.
+        extras = ["font-style:%s;font-weight:%s;src:url(%s) format('truetype');unicode-range:%s;font-display:block;" % (
+            face['style'], face['weight'], fallback['url'], fallback['range']) for fallback in fallback_faces()]
+        for extra in extras:
+            rules.append("@font-face{font-family:'Open Sans';%sascent-override:%.6f%%;descent-override:%.6f%%;line-gap-override:0%%;}" % (
+                extra, ascent * 100, descent * 100))
         for size in PINNED_SIZES:
             whole_ascent, whole_descent = math.floor(ascent * size + 0.5), math.floor(descent * size + 0.5)
-            rules.append("@font-face{font-family:'%s';%sascent-override:%.6f%%;descent-override:%.6f%%;line-gap-override:0%%;}" % (
-                pinned_family(size), source, whole_ascent / size * 100, (whole_descent - 0.25) / size * 100))
+            overrides = "ascent-override:%.6f%%;descent-override:%.6f%%;line-gap-override:0%%;" % (
+                whole_ascent / size * 100, (whole_descent - 0.25) / size * 100)
+            rules.append("@font-face{font-family:'%s';%s%s}" % (pinned_family(size), source, overrides))
+            for extra in extras:
+                rules.append("@font-face{font-family:'%s';%s%s}" % (pinned_family(size), extra, overrides))
     return '\n'.join(rules)
 
 
@@ -72,7 +100,7 @@ def font_response(url):
     """What to answer a page's request for the deck's fonts with: (content type, body), or None for any other address."""
     if url.startswith(FONT_STYLESHEET_HOST):
         return 'text/css', font_css().encode('utf-8')
-    for face in font_faces():
+    for face in font_faces() + fallback_faces():
         if url == face['url']:
             return 'font/ttf', face['data']
     return None
@@ -80,7 +108,7 @@ def font_response(url):
 
 def font_files():
     """{address: bytes} of the bundled font files, for a WebView that answers its own requests."""
-    return {face['url']: face['data'] for face in font_faces()}
+    return {face['url']: face['data'] for face in font_faces() + fallback_faces()}
 
 
 def asset_class(definitions, property_name, uri):
