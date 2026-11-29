@@ -81,5 +81,70 @@ class PdfFillTest(unittest.TestCase):
             self.assertEqual(contents.get_data(),PREFIX+b'19 96 139 11 re\nf\n')
             self.assertEqual([op for _,op in reader.pages[0].get_contents().operations],[b'rg',b'gs',b're',b'f'])
 
+    def test_sheet_without_adjacent_fills_is_not_parsed(self):
+        # Parsing a sheet's drawing commands takes a tenth of a second and most
+        # sheets have nothing to join: no fill colour followed by two rectangles.
+        from unittest import mock
+        import pdf_fills
+        raw=b'BT /F1 9 Tf <0041> Tj ET\n'+PREFIX+b'19 96 35 11 re\nf\n'+b'1 0 0 RG 0 0 m 5 5 l S\n'
+        with mock.patch.object(pdf_fills,'parse',side_effect=AssertionError('parsed')):
+            self.assertEqual(normalize_raw(raw,STATES),(raw,0))
+
+    def test_plain_stream_is_joined_without_the_full_parse(self):
+        # Chromium's streams are numbers, names, hex strings and operators only.
+        # In such a stream a match at a token boundary is a run of real
+        # operations, so where it sits is known without parsing 200 KB twice.
+        from unittest import mock
+        import pdf_fills
+        before=b'q\n1 0 0 1 0 0 cm\nBT\n/F1 9 Tf\n[<0041>-12 <0042>]TJ\nET\n0 0 5 5 re\nf\n'
+        after=b'Q\nBT\n<000100020003> Tj\nET\n'
+        with mock.patch.object(pdf_fills,'parse',side_effect=AssertionError('parsed')):
+            self.assertEqual(normalize_raw(before+PREFIX+FILLS+after,STATES),(before+PREFIX+b'19 96 139 11 re\nf\n'+after,3))
+            # A state that was not reviewed is passed over, as before.
+            other=PREFIX.replace(b'/G1',b'/G9')
+            self.assertEqual(normalize_raw(before+other+FILLS+PREFIX+FILLS,STATES),(before+other+FILLS+PREFIX+b'19 96 139 11 re\nf\n',3))
+
+    def test_anything_unusual_goes_through_the_full_parse(self):
+        from unittest import mock
+        import pdf_fills
+        unusual=[b'BT\n(text) Tj\nET\n'+PREFIX+FILLS,             # literal string
+                 b'% note\n'+PREFIX+FILLS,                        # comment
+                 b'/P <</MCID 0>> BDC\n'+PREFIX+FILLS,            # dictionary
+                 b'[<00 41>] TJ\n'+PREFIX+FILLS,                  # white space inside a hex string
+                 b'[1 f 2] TJ\n'+PREFIX+FILLS,                    # array with something else in it
+                 b'true '+PREFIX+FILLS,                           # keyword operand
+                 b'0 0 m\n'+PREFIX+FILLS,                         # open path
+                 b'7 '+PREFIX+FILLS,                              # extra operand before the colour
+                 PREFIX+FILLS+b'158 96 10 11 re f\n']             # the run goes on in another spelling
+        for raw in unusual:
+            with self.subTest(raw=raw):
+                self.assertIsNone(pdf_fills.positional(raw,STATES))
+                with mock.patch.object(pdf_fills,'parse',side_effect=AssertionError('parsed')):
+                    with self.assertRaises(AssertionError):normalize_raw(raw,STATES)
+
+    def test_ligature_annotations_do_not_force_the_full_parse(self):
+        # Chromium marks a ligature glyph with the letters it stands for. That one
+        # fixed form holds a short string with no white space, where no fill block fits.
+        from unittest import mock
+        import pdf_fills
+        for letters in (b'(ff)',b'(f\\))',b'<FEFF00660066>'):
+            ligature=b'BT\n/Span<</ActualText '+letters+b' >> BDC\n<0387> Tj\nEMC\nET\n'
+            raw=ligature+PREFIX+FILLS+ligature
+            with self.subTest(letters=letters):
+                self.assertEqual(pdf_fills.positional(raw,STATES),pdf_fills.parsed(raw,STATES))
+                with mock.patch.object(pdf_fills,'parse',side_effect=AssertionError('parsed')):
+                    self.assertEqual(normalize_raw(raw,STATES),(ligature+PREFIX+b'19 96 139 11 re\nf\n'+ligature,3))
+        for odd in (b'/Span<</ActualText (f f) >> BDC\n',b'/Span<</ActualText (f(f)) >> BDC\n',b'/Span<</Lang (en) >> BDC\n'):
+            with self.subTest(odd=odd):self.assertIsNone(pdf_fills.positional(odd+PREFIX+FILLS,STATES))
+
+    def test_both_routes_agree(self):
+        import pdf_fills
+        clean=[PREFIX+FILLS,b'q\n'+PREFIX+FILLS+b'Q\n'+PREFIX+FILLS,PREFIX+b'0 0 1 2 re\nf\n2 0 1 2 re\nf\n',
+               b'0 0 5 5 re\nW\nn\n'+PREFIX+FILLS,PREFIX+FILLS+PREFIX.replace(b'/G1',b'/G9')+FILLS,
+               b'.5451 0 0 RG '+PREFIX+FILLS+b'BT\n<0041> Tj\nET\n']
+        for raw in clean:
+            with self.subTest(raw=raw):
+                self.assertEqual(pdf_fills.positional(raw,STATES),pdf_fills.parsed(raw,STATES))
+
 
 if __name__=='__main__':unittest.main()

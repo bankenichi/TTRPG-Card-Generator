@@ -240,6 +240,66 @@ class RealBrowserTest(unittest.TestCase):
         self.assertGreaterEqual(len(images), 1)
         self.assertLessEqual(len(images), 4)
 
+    def test_opaque_background_goes_into_the_pdf_as_jpeg(self):
+        # Chromium compresses a bitmap again for every print call (about 0.4 s
+        # for a card background at 300 DPI) but copies JPEG data as it is.
+        reader = PdfReader(self.root / 'deck.pdf')
+        filters = set()
+        for page in reader.pages:
+            for name, item in page['/Resources'].get('/XObject', {}).items():
+                item = item.get_object()
+                if item.get('/Subtype') == '/Image' and int(item['/Width']) > 500:
+                    filters.add(str(item.get('/Filter')))
+        self.assertEqual(filters, {'/DCTDecode'})
+
+    def test_background_bitmaps_keep_transparency_and_are_shared_between_cards(self):
+        from playwright.sync_api import sync_playwright
+        from pdf_layout import RASTER_BACKGROUNDS
+        import base64
+        def uri(body):
+            svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 336" preserveAspectRatio="none">'
+                   '<filter id="n"><feTurbulence baseFrequency="0.04"/></filter>' + body + '</svg>')
+            return 'data:image/svg+xml;base64,' + base64.b64encode(svg.encode()).decode()
+        solid = uri('<rect width="240" height="336" fill="#d8c08a"/><rect width="240" height="336" filter="url(#n)" opacity="0.2"/>')
+        holed = uri('<circle cx="120" cy="168" r="100" fill="#d8c08a" filter="url(#n)"/>')
+        plain = 'data:image/svg+xml;base64,' + base64.b64encode(
+            b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 336"><rect width="240" height="336" fill="#d8c08a"/></svg>').decode()
+        card = '<div class="card" style="--bg-uri:url(\'%s\')"></div>'
+        cards = ''.join(card % value for value in (solid, solid, holed, plain))
+        cards += card.replace('style="', 'style="background-color:#d8c08a;') % holed
+        style = ('<style>.card{position:relative;width:240px;height:336px}.card::before{content:"";position:absolute;inset:0;'
+                 'background-image:var(--bg-uri);background-size:100% 100%}.card-back{width:240px;height:336px;background-size:100% 100%}</style>')
+        back = '<div class="card-back" style="background-image:url(\'%s\')"></div>' % solid
+        shown = "getComputedStyle(document.querySelectorAll('.card')[%d], '::before').backgroundImage.slice(0, 20)"
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel='chromium', headless=True)
+            try:
+                page = browser.new_page()
+                page.set_content(style + cards + back)
+                made = page.evaluate(RASTER_BACKGROUNDS, {})
+                # Plain vector artwork is left alone. A background with holes keeps them,
+                # unless the card paints an opaque colour underneath, which is then drawn in.
+                self.assertEqual(sorted(value[:15] for value in made.values()),
+                                 ['', 'data:image/jpeg', 'data:image/jpeg', 'data:image/png;'])
+                self.assertEqual([page.evaluate(shown % index) for index in range(5)],
+                                 ['url("data:image/jpeg', 'url("data:image/jpeg', 'url("data:image/png;', 'url("data:image/svg+', 'url("data:image/jpeg'])
+                self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('.card-back')).backgroundImage.slice(0, 20)"),
+                                 'url("data:image/jpeg')
+                # The long bitmap address is written once in a style rule, not into every card.
+                lengths = page.evaluate("[...document.querySelectorAll('.card')].map(card => card.getAttribute('style').length)")
+                self.assertTrue(all(length < 2000 for length in lengths), lengths)
+                # A second sheet on the same page reuses what the first one drew.
+                page.evaluate("html => document.body.insertAdjacentHTML('beforeend', html)", card % solid)
+                self.assertEqual(page.evaluate(RASTER_BACKGROUNDS, {}), {})
+                self.assertEqual(page.evaluate(shown % 5), 'url("data:image/jpeg')
+                # A fresh page is given the bitmaps another page made.
+                page.set_content(style + cards)
+                self.assertEqual(page.evaluate(RASTER_BACKGROUNDS, made), {})
+                self.assertEqual(page.evaluate(shown % 0), 'url("data:image/jpeg')
+                self.assertEqual(page.evaluate(shown % 2), 'url("data:image/png;')
+            finally:
+                browser.close()
+
     def test_overflow_tolerance_follows_the_layout_zoom(self):
         # The exporter lays sheets out zoomed. The 1.5px allowance for borders
         # and rounding is 1.5 sheet pixels at any zoom; real overflow still fails.

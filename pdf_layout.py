@@ -84,26 +84,42 @@ FIT_CARDS = """async()=>{
 # rasterized by Chromium at print resolution for every card on every sheet:
 # about 1.2 of the 1.4 seconds a sheet took to print, and 6 MB of output.
 # Draw each distinct background once at the same 300 DPI and hand Chromium
-# the bitmap. Layout and text are untouched; the caller compares the layout
-# before and after as for any print.
+# the bitmap. An opaque background is handed over as JPEG at quality 0.95:
+# Chromium copies JPEG data into the PDF as it is, while it compresses any
+# other bitmap again on every print call (0.4 s per sheet in the Android
+# WebView). Transparent parts (the parchment's rounded corners) are filled
+# with the colour the element itself paints underneath them, which is what
+# showed through; with no opaque colour underneath the bitmap stays a PNG.
+# The bitmap is named once in a style rule and shared by every card that uses
+# it, on this sheet and on later sheets shown in the same page. Layout and
+# text are untouched; the caller compares the layout before and after.
 RASTER_BACKGROUNDS = r"""async (known) => {
-  const SCALE = 300 / 96, made = {};
+  const SCALE = 300 / 96, QUALITY = 0.95, made = {};
+  const state = window.__rasterBackgrounds = window.__rasterBackgrounds || {images: {}, classes: {}, style: null};
+  Object.assign(state.images, known || {});
+  if (!state.style || !state.style.isConnected) {
+    state.style = document.createElement('style'); state.classes = {};
+    document.head.append(state.style);
+  }
   const source = value => (/^url\("(data:image\/svg\+xml[^"]*)"\)$/.exec(value) || [])[1];
   const text = uri => { try { const comma = uri.indexOf(','); return /;base64/.test(uri.slice(0, comma)) ? atob(uri.slice(comma + 1)) : decodeURIComponent(uri.slice(comma + 1)); } catch (error) { return ''; } };
   const targets = [];
   for (const card of document.querySelectorAll('.card'))
-    targets.push({uri: source(getComputedStyle(card, '::before').backgroundImage), width: card.clientWidth, height: card.clientHeight,
-                  apply: value => card.style.setProperty('--bg-uri', value)});
+    targets.push({element: card, uri: source(getComputedStyle(card, '::before').backgroundImage), width: card.clientWidth, height: card.clientHeight,
+                  under: getComputedStyle(card).backgroundColor,
+                  rule: (name, image) => `.card.${name}{--bg-uri:url("${image}") !important}`});
   for (const back of document.querySelectorAll('.card-back'))
-    targets.push({uri: source(getComputedStyle(back).backgroundImage), width: back.clientWidth, height: back.clientHeight,
-                  apply: value => { back.style.backgroundImage = value; }});
+    targets.push({element: back, uri: source(getComputedStyle(back).backgroundImage), width: back.clientWidth, height: back.clientHeight,
+                  under: getComputedStyle(back).backgroundColor,
+                  rule: (name, image) => `.card-back.${name}{background-image:url("${image}") !important}`});
   for (const target of targets) {
     if (!target.uri || !target.width || !target.height) continue;
-    const key = target.uri.length + ':' + target.width + 'x' + target.height + ':' + target.uri.slice(-96);
-    let png = known[key] || made[key];
-    if (png === undefined) {
+    const under = /^rgb\(/.test(target.under) ? target.under : '';  // rgba(...) is not opaque
+    const key = target.uri.length + ':' + target.width + 'x' + target.height + ':' + under + ':' + target.uri.slice(-96);
+    let bitmap = state.images[key];
+    if (bitmap === undefined) {
       const svg = text(target.uri);
-      if (!/<filter[\s>]/i.test(svg)) { made[key] = ''; continue; }  // plain vector artwork prints fast as it is
+      if (!/<filter[\s>]/i.test(svg)) { made[key] = state.images[key] = ''; continue; }  // plain vector artwork prints fast as it is
       const image = new Image(); image.src = target.uri; await image.decode();
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(target.width * SCALE); canvas.height = Math.round(target.height * SCALE);
@@ -113,10 +129,22 @@ RASTER_BACKGROUNDS = r"""async (known) => {
         x = (w - image.naturalWidth * fit) / 2; y = (h - image.naturalHeight * fit) / 2;
         w = image.naturalWidth * fit; h = image.naturalHeight * fit;
       }
-      canvas.getContext('2d').drawImage(image, x, y, w, h);
-      png = made[key] = canvas.toDataURL('image/png');
+      const context = canvas.getContext('2d');
+      if (under) { context.fillStyle = under; context.fillRect(0, 0, canvas.width, canvas.height); }
+      context.drawImage(image, x, y, w, h);
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      let opaque = true;
+      for (let index = 3; index < pixels.length; index += 4) if (pixels[index] !== 255) { opaque = false; break; }
+      bitmap = made[key] = state.images[key] = opaque ? canvas.toDataURL('image/jpeg', QUALITY) : canvas.toDataURL('image/png');
     }
-    if (png) target.apply(`url("${png}")`);
+    if (!bitmap) continue;
+    const kind = target.element.classList.contains('card') ? 'card' : 'back';
+    let name = state.classes[kind + key];
+    if (!name) {
+      name = state.classes[kind + key] = 'raster-background-' + Object.keys(state.classes).length;
+      state.style.sheet.insertRule(target.rule(name, bitmap), state.style.sheet.cssRules.length);
+    }
+    target.element.classList.add(name);
   }
   return made;
 }"""

@@ -68,7 +68,68 @@ def combine(raw):
     return b''.join(p['raw'] for p in pieces),count
 
 
+# The full parse of a sheet takes 0.14 s in pypdf, and proving a change takes
+# two. Chromium's streams hold only numbers, names, hex strings, arrays of
+# those, and operators. In such a stream a match that starts at a token
+# boundary is a run of whole operations, so its position settles everything the
+# parse was needed for. Any construct in which a look-alike could hide (literal
+# strings, comments, dictionaries, inline images, loose hex strings or arrays,
+# keywords) sends the whole stream down the parsed route instead, and so does
+# any candidate that is not plainly eligible where it stands. One fixed form
+# is let through: the letters Chromium attaches to a ligature glyph, a short
+# string without white space, in which no fill block can be spelled.
+BOUNDARY_BEFORE=rb'(?<![^\s\]>])'
+BOUNDARY_AFTER=rb'(?![^\s\[<])'
+HIDING_PLACE=re.compile(rb'[()%{}]|<(?![0-9A-Fa-f]*>)|'+BOUNDARY_BEFORE+rb'(?:BI|true|false|null)'+BOUNDARY_AFTER)
+PLAIN_ARRAY=re.compile(rb'\[(?:\s*(?:<[0-9A-Fa-f]*>|'+NUMBER+rb'))*\s*\]')
+PATH_OPERATOR=re.compile(BOUNDARY_BEFORE+rb'(?:(m|l|c|v|y|h|re)|S|s|f\*?|F|B\*?|b\*?|n)'+BOUNDARY_AFTER)
+OPERATOR_BEFORE=re.compile(rb'(?:^|[\s\]>])[A-Za-z*\'"]+$')
+MORE_RECTANGLES=re.compile(rb'\s*'+NUMBER+rb'\s+'+NUMBER+rb'\s+'+NUMBER+rb'\s+'+NUMBER+rb'\s+re\s+f'+BOUNDARY_AFTER)
+LIGATURE=re.compile(rb'/Span<</ActualText (?:\((?:[^()\\\s]|\\[()\\])*\)|<[0-9A-Fa-f]*>) >> BDC'+BOUNDARY_AFTER)
+STATE_NAME=re.compile(rb'\n(/[A-Za-z0-9]+) gs\n')
+
+
+def reviewed(state):
+    if state is None:return False
+    state=state.get_object()
+    return set(state)=={'/ca','/BM'} and state['/BM']=='/Normal' and 0<float(state['/ca'])<1
+
+
+def positional(raw,states):
+    """Join fills by position; None when the stream needs the parsed route."""
+    from bisect import bisect_left
+    source=raw
+    raw=LIGATURE.sub(lambda match:b' '*len(match.group()),source)        # same length: positions are unchanged
+    if HIDING_PLACE.search(raw) or not raw.count(b'[')==raw.count(b']')==len(PLAIN_ARRAY.findall(raw)):return None
+    path_at=[];opens=[]
+    for match in PATH_OPERATOR.finditer(raw):
+        path_at.append(match.start());opens.append(match.group(1) is not None)
+    pieces=[];end=0;total=0
+    for match in BLOCK.finditer(raw):
+        start=match.start()
+        before=raw[max(0,start-40):start].rstrip()
+        if before and not OPERATOR_BEFORE.search(before):return None        # operands in front of the colour
+        if start>40 and not before:return None
+        last=bisect_left(path_at,start)-1
+        if last>=0 and opens[last]:return None                               # a path is still open
+        if MORE_RECTANGLES.match(raw,match.end()):return None               # the run continues in another spelling
+        if not reviewed(states.get(STATE_NAME.search(match['prefix']).group(1).decode('ascii'))):continue
+        rectangles,count=combine(match['rectangles'])
+        if not count:continue
+        pieces.append(source[end:start]);pieces.append(match['prefix']+rectangles);end=match.end();total+=count
+    if not total:return source,0
+    pieces.append(source[end:])
+    return b''.join(pieces),total
+
+
 def normalize_raw(raw,states):
+    # Nothing can change without a candidate.
+    if BLOCK.search(raw) is None:return raw,0
+    result=positional(raw,states)
+    return parsed(raw,states) if result is None else result
+
+
+def parsed(raw,states):
     original=parse(raw);available=safe_blocks(original,states);changes=[];total=0
     def replace(match):
         nonlocal total
