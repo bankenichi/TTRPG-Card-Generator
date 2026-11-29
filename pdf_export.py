@@ -172,35 +172,8 @@ def export_status(job_id):
     return status
 
 
-def compact_pdf(writer):
-    """Deduplicate nested masks, images, forms, and fonts to a fixed point.
-
-    One pass only merges leaf resources. Their parents become identical in the
-    next pass; stopping after one pass leaves thousands of duplicate textures.
-    Pinned pypdf exposes its object table, so count live objects to convergence.
-    """
-    while True:
-        before=sum(obj is not None for obj in writer._objects)
-        writer.compress_identical_objects(remove_duplicates=True,remove_unreferenced=True)
-        if sum(obj is not None for obj in writer._objects)==before:
-            return writer
-
-
-def _content_hash(page):
-    contents=page.get_contents()
-    return hashlib.sha256(contents.get_data() if contents is not None else b'').hexdigest()
-
-
-def _verify_page(page, record):
-    from pdf_layout import text_signature
-    if tuple(map(float,page.mediabox)) != (0.0,0.0,612.0,792.0):
-        raise ValueError('PDF sheet dimensions differ from Letter paper')
-    if text_signature(page.extract_text()) != record['text_signature']:
-        raise ValueError(f"PDF text differs from the fitted HTML on sheet {record['sheet']}")
-    digest=_content_hash(page)
-    if record.get('pdf_content_sha256',digest) != digest:
-        raise ValueError('PDF drawing commands or sheet order changed during assembly')
-    record['pdf_content_sha256']=digest
+# Shared with the Android exporter, which runs the same checks on its own sheets.
+from pdf_pages import compact_pdf, content_hash as _content_hash, verify_page as _verify_page
 
 
 def _merge_parts(parts, output):
