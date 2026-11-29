@@ -7,6 +7,13 @@
     "sha256": "1bc0594a83762b2c25d38915a34464b7fec6088298ca22d151757bf98d6700ec"
   },
   {
+    "file": "OpenSans-italic-700.ttf",
+    "style": "italic",
+    "weight": "700",
+    "url": "https://fonts.gstatic.com/s/opensans/v44/memQYaGs126MiZpBA-UFUIcVXSCEkx2cmqvXlWq8tWZ0Pw86hd0RkyFjaVc.ttf",
+    "sha256": "6d3884d0d57c1b67e9c50c54eca7b69c535c114e76bd7a9cfda0258588185553"
+  },
+  {
     "file": "OpenSans-normal-400.ttf",
     "style": "normal",
     "weight": "400",

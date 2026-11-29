@@ -1,0 +1,136 @@
+{
+  "scale": "300/96",
+  "jpeg_quality": 0.95,
+  "backgrounds": [
+    {
+      "svg": "card-back-2.svg",
+      "svg_sha256": "3cb78cb159743c05dc8edef92d5986aea75f81911dc80bd9e7cc32c1c549240e",
+      "matte": "#dfc882",
+      "radius": null,
+      "plates": {
+        "240x336": {
+          "file": "card-back-2-240x336.jpg",
+          "sha256": "590b31045ac9fa6f31ff748312c0e59a81bbb52a52048536fe27d21966841f33"
+        }
+      }
+    },
+    {
+      "svg": "card-back-3.svg",
+      "svg_sha256": "e776599652913a401198751378c982a34b3ea044f102a8f46c8cf4748c521281",
+      "matte": "#dfc882",
+      "radius": null,
+      "plates": {
+        "240x336": {
+          "file": "card-back-3-240x336.jpg",
+          "sha256": "7d1542a04b02d1b1f320e335999240a9fb96075144906cc3ad6d826f2ea9e148"
+        }
+      }
+    },
+    {
+      "svg": "card-back-4.svg",
+      "svg_sha256": "107f12736a65fe94488216b8f49d3398fa92cea10e4baedecdb68334d6d79192",
+      "matte": "#e8c060",
+      "radius": null,
+      "plates": {
+        "240x336": {
+          "file": "card-back-4-240x336.jpg",
+          "sha256": "1211647f468bed310ebfc703d464495485dbc42e2a9cade3d118527eca3bb089"
+        }
+      }
+    },
+    {
+      "svg": "card-back-5.svg",
+      "svg_sha256": "3465489123d176a0e74c28b34d2e873db658e9d63718a7f22b70065b08c968de",
+      "matte": "#e8c060",
+      "radius": null,
+      "plates": {
+        "240x336": {
+          "file": "card-back-5-240x336.jpg",
+          "sha256": "46ddcfdab09b1f76fa0b1d1fee505ef161ac2472cf72a03e56017f20a6bf960c"
+        }
+      }
+    },
+    {
+      "svg": "card-back-6.svg",
+      "svg_sha256": "b34601182f81e3be46181a70134d087a33d4b663ad36d368a9826a2b1ea0a74f",
+      "matte": "#e8c060",
+      "radius": null,
+      "plates": {
+        "240x336": {
+          "file": "card-back-6-240x336.jpg",
+          "sha256": "35ef60928e5ab97afa0c0422b033a2675bf8f6ef5899513e62460f8bb86fa827"
+        }
+      }
+    },
+    {
+      "svg": "card-back.svg",
+      "svg_sha256": "0cc703d8166387e40388f7fa75fad4f0e3554386ff3c32253123944e103da9aa",
+      "matte": "#dfc882",
+      "radius": null,
+      "plates": {
+        "240x336": {
+          "file": "card-back-240x336.jpg",
+          "sha256": "f8db3a00128a5650515ec89aad4ec39ac12c09e0d9561ff7cb6df30a94b1e638"
+        }
+      }
+    },
+    {
+      "svg": "parchment-background-2.svg",
+      "svg_sha256": "8e3794dc207210faf7b02670598704a4076c3e68ad0c14c0e09b33b4f0dc7b66",
+      "matte": "#d4c28e",
+      "radius": [
+        "3.2%",
+        "2.285714%"
+      ],
+      "plates": {
+        "234x330": {
+          "file": "parchment-background-2-234x330.jpg",
+          "sha256": "9f4904a8991a727c5bbda5de944c595e1b98f081733a38810e00a05b1ba72678"
+        },
+        "330x234": {
+          "file": "parchment-background-2-330x234.jpg",
+          "sha256": "53f62662ead38e397fb94bc0fab2115c24b5ff4e4623187daedc3854689a0904"
+        }
+      }
+    },
+    {
+      "svg": "parchment-background-3.svg",
+      "svg_sha256": "28a1dec6488f1a50a997193db6a8d2ca26c89fa045427d720d4c6eb6c2e570fc",
+      "matte": "#e8c060",
+      "radius": [
+        "3.2%",
+        "2.285714%"
+      ],
+      "plates": {
+        "234x330": {
+          "file": "parchment-background-3-234x330.jpg",
+          "sha256": "9439d31afa50a9d25692d491371e7e8febc95eef235ad775f9cbb0b623616695"
+        },
+        "330x234": {
+          "file": "parchment-background-3-330x234.jpg",
+          "sha256": "65dc078cac041cd1aa2dbb9459a87e4403101337b59ffe20589a1a794fd46836"
+        }
+      }
+    },
+    {
+      "svg": "parchment-background.svg",
+      "svg_sha256": "562e6afbe1e069267ebce5aa0b6d36b7fddff30cf20e28bbae021a647f717709",
+      "matte": "#dfc882",
+      "radius": [
+        "3.2%",
+        "2.285714%"
+      ],
+      "plates": {
+        "234x330": {
+          "file": "parchment-background-234x330.jpg",
+          "sha256": "843e55c393396ceb88a2b7cba51bf3f3ee474eb8038fca20efb0bf1b6872f3d4"
+        },
+        "330x234": {
+          "file": "parchment-background-330x234.jpg",
+          "sha256": "b7c2af8fdaae25446e5ca77f7d2b72d5ef80f8b15c924cf0a372eb632e673cd9"
+        }
+      }
+    }
+  ],
+  "renderer": "Chromium 148.0.7778.96"
+}

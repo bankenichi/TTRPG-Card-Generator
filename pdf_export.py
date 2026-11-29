@@ -28,14 +28,32 @@ DPI = 300
 # opaque rectangles on the later pages (up to 12% of a page's pixels differ
 # from the same sheet printed alone).
 PDF_BATCH_SHEETS = 1
-# Chromium on Windows places every glyph on a whole CSS pixel at a whole-pixel
-# font size, also when printing, so at 1x the letters of a word sit up to half
-# a point from where the font puts them ("Instantane ous"). Laying the sheet
-# out zoomed and printing it scaled back makes that grid 1/8 px: measured over
-# the SRD deck, the letter-pair error falls from -0.44..+0.37 pt (5th to 95th
-# percentile) to -0.04..+0.04 pt; 4x leaves +-0.09 pt. The fit script and
-# every check run in this zoomed layout, so what is verified is what prints.
-LAYOUT_ZOOM = 8
+# Sheets are laid out at their real size: one device pixel per CSS pixel, the
+# scale every Chromium prints at and the one the Android exporter fits at, so
+# the layout that is fitted and checked is the layout that prints, and it is
+# the same on both platforms (text baselines land on the same whole pixels).
+LAYOUT_ZOOM = 1
+# Chromium on Windows measures text exactly only while Windows smooths screen
+# fonts, which is the default. With smoothing switched off it places every
+# glyph on a whole pixel, also when printing, and the letters of a word sit up
+# to half a point from where the font puts them ("Instantane ous"). On such a
+# machine the sheet is laid out zoomed and printed scaled back, which makes
+# that grid 1/8 px: measured over the SRD deck, the letter-pair error falls
+# from -0.44..+0.37 pt (5th to 95th percentile) to -0.04..+0.04 pt. The fit
+# script and every check run in the zoomed layout, so what is verified is what
+# prints; but that PDF is not, pixel for pixel, the one a machine with exact
+# text measurement or the Android app makes, and the result says so
+# (exact_text_metrics).
+ROUNDED_LAYOUT_ZOOM = 8
+# Width of a line of text without kerning or ligatures: exact to 1/64 px when
+# glyph advances are not rounded, a whole number of pixels when they are.
+MEASURE_TEXT = """async([family,size,text])=>{
+    await Promise.all([...document.fonts].map(face=>face.load()));
+    const probe=document.createElement('span');
+    probe.style.cssText=`position:absolute;white-space:nowrap;font-kerning:none;font-variant-ligatures:none;font:${size}px '${family}'`;
+    probe.textContent=text;document.body.append(probe);
+    const width=probe.getBoundingClientRect().width;probe.remove();return width;
+}"""
 MAX_WORKERS = 8
 # A worker writes its sheets out in parts of this many. Within a part the
 # repeated images and fonts are stored once, which keeps the working folder
@@ -210,10 +228,22 @@ def write_pdf_batches(pdf_path, records=None, batch_size=5):
     return downloads
 
 
-def _unzoomed(layouts):
+def _exact_text_metrics(page):
+    """Whether this Chromium places glyphs where the font does (see ROUNDED_LAYOUT_ZOOM)."""
+    import font_metrics
+    text,size='Instantaneous affable officer; Dexterity Saving Throw: DC 15 (6d6).',7
+    page.set_content("<!DOCTYPE html><html><head><style>@import url('https://fonts.googleapis.com/css2?family=Open+Sans');"
+                     "</style></head><body></body></html>",wait_until='load')
+    expected=sum(font_metrics.REGULAR[character] for character in text)*size/font_metrics.UNITS_PER_EM
+    return abs(page.evaluate(MEASURE_TEXT,['Open Sans',size,text])-expected)<0.05
+
+
+def _unzoomed(layouts, zoom=LAYOUT_ZOOM):
     """Captured geometry in the sheet's own CSS pixels, whatever the layout zoom."""
+    if zoom==1:
+        return layouts
     def scale(values):
-        return [round(value / LAYOUT_ZOOM, 4) for value in values]
+        return [round(value / zoom, 4) for value in values]
     for sheet in layouts:
         sheet['width'], sheet['height'] = scale([sheet['width'], sheet['height']])
         for card in sheet['cards']:
@@ -246,6 +276,14 @@ def _sheet_documents(sources):
         yield head+sheets[index]+tail
 
 
+def _answer_fonts(route):
+    """Serve the bundled fonts to the sheet; nothing else leaves the page."""
+    from render_assets import font_response
+    answer=font_response(route.request.url)
+    if answer:route.fulfill(status=200,content_type=answer[0],body=answer[1],headers={'Access-Control-Allow-Origin':'*'})
+    else:route.abort()
+
+
 def _render_sheets(job, progress=None):
     """Print a run of sheets with one Chromium, one sheet per print call.
 
@@ -256,11 +294,11 @@ def _render_sheets(job, progress=None):
     """
     from playwright.sync_api import sync_playwright,Error as BrowserError
     from pypdf import PdfReader,PdfWriter
-    from pdf_layout import CAPTURE_LAYOUT,CHECK_OVERFLOW,PRINT_SHEET_CSS,validate_layout,text_signature
-    from render_assets import font_css
+    from pdf_layout import CAPTURE_LAYOUT,CHECK_OVERFLOW,PRINT_SHEET_CSS,background_plates,validate_layout,text_signature
+    from render_assets import font_response
     from pdf_fills import coalesce_native_fills
     sources=job.get('sources')
-    fonts=font_css();evidence=Path(job['evidence_dir']) if job.get('evidence_dir') else None
+    evidence=Path(job['evidence_dir']) if job.get('evidence_dir') else None
     selected=job.get('evidence_sheets')
     for attempt in range(2):
         try:
@@ -272,9 +310,10 @@ def _render_sheets(job, progress=None):
                     # Chromium would otherwise paint a 55-megapixel frame for every sheet.
                     context=browser.new_context(viewport={'width':816,'height':1056},device_scale_factor=1)
                     page=context.new_page()
-                    page.route('**/*',lambda route:route.fulfill(status=200,content_type='text/css',body=fonts)
-                               if route.request.url.startswith('https://fonts.googleapis.com/') else route.abort())
+                    page.route('**/*',_answer_fonts)
                     page.emulate_media(media='screen')
+                    exact=_exact_text_metrics(page)
+                    zoom=LAYOUT_ZOOM if exact else ROUNDED_LAYOUT_ZOOM
                     writer=PdfWriter();records=[];backgrounds={};pending=0;parts=[]
                     def close_part():
                         nonlocal writer,pending
@@ -288,23 +327,23 @@ def _render_sheets(job, progress=None):
                         if document.count('<div class="page">')!=PDF_BATCH_SHEETS:
                             raise ValueError('Native PDF mask rendering requires one sheet per print call')
                         page.set_content(document,wait_until='load',timeout=120000)
-                        page.add_style_tag(content=PRINT_SHEET_CSS+'html{zoom:%d}'%LAYOUT_ZOOM)
+                        page.add_style_tag(content=PRINT_SHEET_CSS+('html{zoom:%d}'%zoom if zoom!=1 else ''))
                         page.evaluate(FIT_CARDS)
                         overflow=page.evaluate(CHECK_OVERFLOW)
                         if overflow:raise ValueError('Card content overflows its rendered bounds: '+', '.join(overflow[:5]))
-                        before=_unzoomed(page.evaluate(CAPTURE_LAYOUT,False));validate_layout(before)
+                        before=_unzoomed(page.evaluate(CAPTURE_LAYOUT,False),zoom);validate_layout(before)
                         if len(before)!=1:raise ValueError('PDF sheet count differs from the fitted HTML')
                         if evidence:
                             evidence.mkdir(parents=True,exist_ok=True)
-                            (evidence/f"sheet-{sheet:04d}.layout.json").write_text(json.dumps(_unzoomed(page.evaluate(CAPTURE_LAYOUT,True))[0],ensure_ascii=False),encoding='utf-8')
+                            (evidence/f"sheet-{sheet:04d}.layout.json").write_text(json.dumps(_unzoomed(page.evaluate(CAPTURE_LAYOUT,True),zoom)[0],ensure_ascii=False),encoding='utf-8')
                             if selected is None or sheet in selected:
                                 from PIL import Image
                                 shot=Image.open(io.BytesIO(page.locator('.page').first.screenshot(animations='disabled',timeout=120000)))
                                 shot.resize((round(8.5*DPI),11*DPI),Image.LANCZOS).save(evidence/f"sheet-{sheet:04d}.png")
-                        backgrounds.update(page.evaluate(RASTER_BACKGROUNDS,backgrounds))
+                        backgrounds.update(page.evaluate(RASTER_BACKGROUNDS,[backgrounds,background_plates(document)]))
                         buffer=page.pdf(format='Letter',print_background=True,prefer_css_page_size=True,
-                            scale=1/LAYOUT_ZOOM,margin={'top':'0','right':'0','bottom':'0','left':'0'},tagged=False,outline=False)
-                        if before!=_unzoomed(page.evaluate(CAPTURE_LAYOUT,False)):raise ValueError('Printing changed the fitted HTML card layout')
+                            scale=1/zoom,margin={'top':'0','right':'0','bottom':'0','left':'0'},tagged=False,outline=False)
+                        if before!=_unzoomed(page.evaluate(CAPTURE_LAYOUT,False),zoom):raise ValueError('Printing changed the fitted HTML card layout')
                         reader=PdfReader(io.BytesIO(buffer))
                         if len(reader.pages)!=1:raise ValueError('PDF sheet count differs from the fitted HTML')
                         if tuple(map(float,reader.pages[0].mediabox)) != (0.0,0.0,612.0,792.0):
@@ -324,7 +363,7 @@ def _render_sheets(job, progress=None):
                         if pending>=PART_SHEETS:close_part()
                         if progress:progress(len(records))
                     if pending or not parts:close_part()
-                    return {'state':'complete','chromium':version,'sheets':records,'parts':parts}
+                    return {'state':'complete','chromium':version,'exact_text_metrics':exact,'sheets':records,'parts':parts}
                 finally:
                     try:browser.close()
                     except BrowserError:pass
@@ -471,7 +510,8 @@ def render_pdf(files, output, progress=None, evidence_dir=None, evidence_sheets=
         os.replace(temporary,output)
         result={'state':'complete','completed_sheets':total,'total_sheets':total,'download':'/'+output.name,
             'format':'native-vector','searchable_text':True,'layout_verified':True,'text_verified':True,
-            'pixel_identical':False,'chromium':results[0]['chromium'],'seconds':round(time.monotonic()-started,2),
+            'pixel_identical':False,'chromium':results[0]['chromium'],
+            'exact_text_metrics':all(result.get('exact_text_metrics',True) for result in results),'seconds':round(time.monotonic()-started,2),
             'bytes':output.stat().st_size,'sheets':records,'render_workers':len(jobs),**timing}
         _write_json(output.with_suffix('.verification.json'),result)
         if progress:progress({k:v for k,v in result.items() if k!='sheets'})

@@ -149,18 +149,18 @@ def verify_page(page, record):
 # lines and columns the way it did on screen. The fitted HTML reports a box for
 # every line of text; the PDF gives the origin of every glyph it draws. Every
 # glyph has to start inside a line box and every line box has to hold a glyph,
-# so a line that moved to another column, a paragraph pushed down, or a word
-# that wrapped differently fails the export. Chromium positions each glyph
-# with Tm and Td inside nested cm frames, which a short interpreter follows;
-# anything else in the stream means the positions cannot be checked, and that
-# fails too.
+# so a line that moved to another column or a paragraph pushed down fails the
+# export. Chromium places text with Tm and Td inside nested cm frames, which a
+# short interpreter follows. Desktop Chromium places every glyph that way, so
+# there a word that wrapped differently fails as well. The Android WebView
+# writes a run of text as one string: its start is checked, and strings that
+# follow in the same text object (after a ligature, say) ride on it, because
+# where they start depends on glyph widths only the font knows. A text object
+# whose first string has no position, or any other way of placing text, means
+# the positions cannot be checked, and that fails too.
 DRAWING = re.compile(rb'<[0-9A-Fa-f]*>|\[[^\]]*\]|/[^\s/\[\]<>()]+|[-+]?(?:\d+\.?\d*|\.\d+)|[A-Za-z\'"*]+')
 UNFOLLOWED = {b'TD', b'T*', b'TL', b'Tc', b'Tw', b'Tz', b'Ts', b"'", b'"'}
 TOLERANCE = 0.6        # sheet pixels: rounding in the capture and in the PDF's numbers
-# The glyph after a ligature follows by the ligature's own width, which only
-# the font knows; it is left out and its neighbours speak for its line. A page
-# with more than this share of such glyphs is not written the way described.
-UNPLACED_SHARE = 0.05
 
 
 def _times(m, n):
@@ -169,12 +169,12 @@ def _times(m, n):
             m[4] * n[0] + m[5] * n[2] + n[4], m[4] * n[1] + m[5] * n[3] + n[5])
 
 
-def _origins(data, resources, frame, depth, out, unplaced):
+def _origins(data, resources, frame, depth, out):
     data = LIGATURE.sub(b' ', data)
     if UNREADABLE.search(data) or depth > 8:
         return False
     forms = resources.get('/XObject', {}) if resources is not None else {}
-    stack, operands, text, placed = [], [], None, False
+    stack, operands, text, placed, started = [], [], None, False, False
     for token in DRAWING.findall(data):
         first = token[:1]
         if first in b'<[/' or first in b'+-.0123456789':
@@ -191,7 +191,7 @@ def _origins(data, resources, frame, depth, out, unplaced):
                 return False
             frame = _times(tuple(map(float, operands)), frame)
         elif token == b'BT':
-            text, placed = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), False
+            text, placed, started = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), False, False
         elif token == b'ET':
             text = None
         elif token == b'Tm':
@@ -205,12 +205,10 @@ def _origins(data, resources, frame, depth, out, unplaced):
         elif token in (b'Tj', b'TJ'):
             # Only the first glyph of a string starts where the operators say;
             # whatever follows without a new position depends on glyph widths.
-            if text is None:
+            if text is None or not (placed or started):
                 return False
-            if not placed:
-                unplaced.append(1)
-            else:
-                placed = False
+            if placed:
+                placed, started = False, True
                 x, y = _times(text, frame)[4:]
                 out.append((x / 0.75, (LETTER[3] - y) / 0.75))
         elif token == b'Do':
@@ -220,7 +218,7 @@ def _origins(data, resources, frame, depth, out, unplaced):
             item = forms[name].get_object()
             if item.get('/Subtype') == '/Form':
                 inner = _times(tuple(map(float, item['/Matrix'])), frame) if '/Matrix' in item else frame
-                if not _origins(item.get_data(), item.get('/Resources', resources), inner, depth + 1, out, unplaced):
+                if not _origins(item.get_data(), item.get('/Resources', resources), inner, depth + 1, out):
                     return False
         elif token in UNFOLLOWED:
             return False
@@ -233,13 +231,11 @@ def glyph_origins(page):
     contents = page.get_contents()
     if contents is None:
         return []
-    out, unplaced = [], []
+    out = []
     try:
-        if not _origins(contents.get_data(), page.get('/Resources'), (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), 0, out, unplaced):
+        if not _origins(contents.get_data(), page.get('/Resources'), (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), 0, out):
             return None
     except (ValueError, KeyError, AttributeError, TypeError, IndexError):
-        return None
-    if len(unplaced) > UNPLACED_SHARE * (len(out) + len(unplaced)):
         return None
     return out
 

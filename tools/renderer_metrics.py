@@ -25,8 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-FIT = """async()=>{await document.fonts.ready;
-  if(window.fitCards)await window.fitCards(); else if(typeof window.onload==='function')window.onload();}"""
+from pdf_layout import FIT_CARDS as FIT   # what the exporters run: every font face loaded, then the deck's fit script
 
 MEASURE = r"""() => [...document.querySelectorAll('.card')].map(card => {
   const old = card.style.transform; card.style.transform = 'none';
@@ -79,16 +78,14 @@ def _measure_range(args):
     import pdf_export  # noqa: F401  (selects the bundled Chromium)
     from deck_output import split_document
     from pdf_layout import CHECK_OVERFLOW, PRINT_SHEET_CSS
-    from render_assets import font_css
+    import pdf_export
     from playwright.sync_api import sync_playwright
     head, sheets, tail = split_document(Path(deck).read_text(encoding='utf-8'))
-    fonts = font_css()
     output = []
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel='chromium', headless=True)
         page = browser.new_context(viewport={'width': 816, 'height': 1056}, device_scale_factor=scale).new_page()
-        page.route('**/*', lambda route: route.fulfill(status=200, content_type='text/css', body=fonts)
-                   if route.request.url.startswith('https://fonts.googleapis.com/') else route.abort())
+        page.route('**/*', pdf_export._answer_fonts)
         page.emulate_media(media='screen')
         for index in range(first, last):
             page.set_content(head + sheets[index] + tail, wait_until='load', timeout=120000)

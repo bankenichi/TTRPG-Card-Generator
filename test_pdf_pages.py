@@ -143,8 +143,7 @@ class GlyphPositionTest(unittest.TestCase):
 
     def test_positions_it_cannot_follow_are_not_guessed(self):
         for content in (b'BT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n(A) Tj\nET\n',                    # literal string
-                        b'BT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n<0024> Tj\n<0025> Tj\nET\n',       # second glyph placed by the font's width
-                        b'BT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n[<0024> -20 <0025>] TJ\n<0026> Tj\nET\n',
+                        b'BT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n<0024> Tj\nET\nBT\n/F1 9 Tf\n<0025> Tj\nET\n',   # a run with no position of its own
                         b'BT\n/F1 9 Tf\n2 Tc\n1 0 0 -1 16 20 Tm\n<0024> Tj\nET\n',             # spacing operators
                         b'BT\n/F1 9 Tf\n<0024> Tj\nET\n'):                                    # no position given
             with self.subTest(content=content):
@@ -157,9 +156,14 @@ class GlyphPositionTest(unittest.TestCase):
         page = page_with(self.FRAME + b'BT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n<0024> Tj\n' + run +
                          b'/Span<</ActualText (ff) >> BDC\n5 0 Td <0387> Tj\nEMC\n<0025> Tj\n9 0 Td <0026> Tj\nET\n')
         self.assertEqual(len(pdf_pages.glyph_origins(page)), 33)
-        # More than an occasional unplaced glyph means the page is not written the way this check understands.
-        loose = b''.join(b'5 0 Td <0024> Tj\n<0025> Tj\n' for _ in range(6))
-        self.assertIsNone(pdf_pages.glyph_origins(page_with(self.FRAME + b'BT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n' + loose + b'ET\n')))
+
+    def test_run_written_as_whole_strings_is_checked_where_it_starts(self):
+        # The Android WebView writes a run of text as one string, and the pieces around a
+        # ligature without positions of their own: the run's start is what can be checked.
+        page = page_with(self.FRAME + b'q\n3.125 0 0 3.125 150 75 cm\nBT\n/F1 9 Tf\n1 0 0 -1 16 20 Tm\n<002400250026> Tj\n'
+                         b'/Span<</ActualText (ff) >> BDC\n<0387> Tj\nEMC\n<00240025> Tj\nET\n'
+                         b'BT\n/F1 9 Tf\n1 0 0 -1 16 32 Tm\n[<0024> -20 <0025>] TJ\n<0026> Tj\nET\nQ\n')
+        self.assertEqual([(round(x, 3), round(y, 3)) for x, y in pdf_pages.glyph_origins(page)], [(64.0, 44.0), (64.0, 56.0)])
 
     def sheet(self, lines):
         return {'width': 816, 'height': 1056, 'cards': [{'lines': lines}]}
@@ -214,7 +218,6 @@ class RealSheetTest(unittest.TestCase):
         from deck_output import split_document
         from playwright.sync_api import sync_playwright
         from pdf_layout import CAPTURE_LAYOUT, FIT_CARDS, PRINT_SHEET_CSS
-        from render_assets import font_css
         import pdf_export
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -224,20 +227,18 @@ class RealSheetTest(unittest.TestCase):
             (root / 'fixture.json').write_text(json.dumps({'item': items}), encoding='utf-8')
             generate_html({'datasets': [{'file': str(root / 'fixture.json')}]}, str(root / 'deck.html'))
             head, sheets, tail = split_document((root / 'deck.html').read_text(encoding='utf-8'))
-            fonts = font_css()
             with sync_playwright() as driver:
                 browser = driver.chromium.launch(channel='chromium', headless=True)
                 try:
                     page = browser.new_context(viewport={'width': 816, 'height': 1056}).new_page()
-                    page.route('**/*', lambda route: route.fulfill(status=200, content_type='text/css', body=fonts)
-                               if route.request.url.startswith('https://fonts.googleapis.com/') else route.abort())
+                    page.route('**/*', pdf_export._answer_fonts)
                     page.emulate_media(media='screen')
                     page.set_content(head + sheets[0] + tail, wait_until='load')
-                    page.add_style_tag(content=PRINT_SHEET_CSS + 'html{zoom:%d}' % pdf_export.LAYOUT_ZOOM)
+                    page.add_style_tag(content=PRINT_SHEET_CSS)
                     page.evaluate(FIT_CARDS)
-                    fitted = pdf_export._unzoomed(page.evaluate(CAPTURE_LAYOUT, False))[0]
+                    fitted = page.evaluate(CAPTURE_LAYOUT, False)[0]
                     self.assertGreater(sum(len(card['lines']) for card in fitted['cards']), 40)
-                    options = dict(format='Letter', print_background=True, prefer_css_page_size=True, scale=1 / pdf_export.LAYOUT_ZOOM,
+                    options = dict(format='Letter', print_background=True, prefer_css_page_size=True,
                                    margin={'top': '0', 'right': '0', 'bottom': '0', 'left': '0'}, tagged=False, outline=False)
                     printed = PdfReader(io.BytesIO(page.pdf(**options))).pages[0]
                     pdf_pages.verify_positions(printed, fitted, 1)

@@ -85,7 +85,10 @@ class GroupingContractTest(unittest.TestCase):
     # readable minimum and the parsing fixes listed in
     # docs/reviews/2026-11-29-renderer-fixes.md. These hashes freeze that
     # approved state: change them only together with a reviewed, measured
-    # change to the renderer.
+    # change to the renderer. The engine hash was last changed for the
+    # desktop/Android pixel parity work (docs/reviews/2026-11-29-pdf-export.md):
+    # quarter-pixel font sizes, per-size font families, table columns set by
+    # the fit script and "\n" line ends. Card markup did not change.
     def test_layout_planner_is_frozen(self):
         text=Path(engine.__file__).with_name('card_layout.py').read_text(encoding='utf-8')
         self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'b30ecdd692ba7849eabc694c3fbaecbba003e2f0a85ea8eeaa33c621ce7167cd')
@@ -94,7 +97,7 @@ class GroupingContractTest(unittest.TestCase):
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'8c68ffb4e568721f603b835c3eb3d620891c5a5f91522864f19ac4c498c853d8')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'e2ec103a05a1a4eb5a043c5b34e829c1737601ab5535d7d1cb6daf65da4396ea')
 
     def test_card_assembly_is_frozen(self):
         text=Path(engine.__file__).read_text(encoding='utf-8')

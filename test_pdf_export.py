@@ -93,14 +93,22 @@ class WorkerRunTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'one sheet per job'):
                 pdf_export._render_batch({'document': str(source), 'pdf': str(Path(temp, 'deck.pdf')), 'first_sheet': 1})
 
+    def test_sheets_are_laid_out_at_print_scale(self):
+        # One device pixel per CSS pixel is what every Chromium prints at and what the
+        # Android exporter fits at; any other scale gives another PDF.
+        self.assertEqual(pdf_export.LAYOUT_ZOOM, 1)
+        layout = [{'width': 816, 'height': 1056, 'cards': [{'bounds': [48, 24, 240, 336], 'elements': [[1, 2, 3, 4]], 'lines': []}]}]
+        self.assertIs(pdf_export._unzoomed(layout), layout)
+
     def test_zoomed_layout_is_reported_in_sheet_pixels(self):
-        zoom = pdf_export.LAYOUT_ZOOM
+        # The fallback for a machine that rounds glyphs to whole pixels (Windows font smoothing off).
+        zoom = pdf_export.ROUNDED_LAYOUT_ZOOM
         self.assertGreaterEqual(zoom, 8)  # 4x leaves letter pairs up to 0.09pt off
         layout = [{'width': 816 * zoom, 'height': 1056 * zoom, 'cards': [
             {'bounds': [48 * zoom, 24 * zoom, 240 * zoom, 336 * zoom], 'elements': [[zoom, 2 * zoom, 3 * zoom, 4 * zoom]],
              'characters': [['A', 10 * zoom, 20 * zoom, 5 * zoom, 7 * zoom]]}]}]
         from pdf_layout import validate_layout
-        normal = pdf_export._unzoomed(layout)
+        normal = pdf_export._unzoomed(layout, zoom)
         validate_layout(normal)
         self.assertEqual(normal[0]['cards'][0]['elements'], [[1, 2, 3, 4]])
         self.assertEqual(normal[0]['cards'][0]['characters'], [['A', 10, 20, 5, 7]])
@@ -296,7 +304,7 @@ class RealBrowserTest(unittest.TestCase):
             try:
                 page = browser.new_page()
                 page.set_content(style + cards + back)
-                made = page.evaluate(RASTER_BACKGROUNDS, {})
+                made = page.evaluate(RASTER_BACKGROUNDS, [{}, []])
                 # Plain vector artwork is left alone. A background with holes keeps them,
                 # unless the card paints an opaque colour underneath, which is then drawn in.
                 self.assertEqual(sorted(value[:15] for value in made.values()),
@@ -310,11 +318,11 @@ class RealBrowserTest(unittest.TestCase):
                 self.assertTrue(all(length < 2000 for length in lengths), lengths)
                 # A second sheet on the same page reuses what the first one drew.
                 page.evaluate("html => document.body.insertAdjacentHTML('beforeend', html)", card % solid)
-                self.assertEqual(page.evaluate(RASTER_BACKGROUNDS, {}), {})
+                self.assertEqual(page.evaluate(RASTER_BACKGROUNDS, [{}, []]), {})
                 self.assertEqual(page.evaluate(shown % 5), 'url("data:image/jpeg')
                 # A fresh page is given the bitmaps another page made.
                 page.set_content(style + cards)
-                self.assertEqual(page.evaluate(RASTER_BACKGROUNDS, made), {})
+                self.assertEqual(page.evaluate(RASTER_BACKGROUNDS, [made, []]), {})
                 self.assertEqual(page.evaluate(shown % 0), 'url("data:image/jpeg')
                 self.assertEqual(page.evaluate(shown % 2), 'url("data:image/png;')
             finally:
@@ -332,26 +340,49 @@ class RealBrowserTest(unittest.TestCase):
             browser = driver.chromium.launch(channel='chromium', headless=True)
             try:
                 page = browser.new_page()
-                for zoom in (1, pdf_export.LAYOUT_ZOOM):
+                for zoom in (pdf_export.LAYOUT_ZOOM, pdf_export.ROUNDED_LAYOUT_ZOOM):
                     for shift, flagged in ((1, []), (3, ['Test'])):
                         page.set_content('<style>html{zoom:%d}</style>' % zoom + card % shift)
                         self.assertEqual(page.evaluate(CHECK_OVERFLOW), flagged, (zoom, shift))
             finally:
                 browser.close()
 
-    def test_glyphs_are_placed_on_a_fine_grid(self):
-        # Chromium writes each glyph at a whole unit of the layout it printed.
-        # At 1x that unit is a whole pixel, which pulls letters up to half a
-        # point from the font's spacing. Zoomed, the same 7px text is laid out
-        # at 56 units, so every step is an eighth of a pixel.
+    def test_letters_are_spaced_as_the_font_spaces_them(self):
+        # Where Chromium measures text exactly (Windows font smoothing on, the default) the sheet
+        # is printed at its real size and a run of text is written as one string, which a PDF
+        # reader spaces by the font's own widths. Where Chromium rounds every glyph to a whole
+        # pixel, the sheet is laid out eight times larger, so each glyph is written on its own
+        # at a step of an eighth of a pixel.
         import re
         raw = PdfReader(self.root / 'deck.pdf').pages[0].get_contents().get_data().decode('latin-1')
         sizes = [float(size) for size in re.findall(r'/F\d+ ([0-9.]+) Tf', raw)]
-        steps = [float(step) for step in re.findall(r'(-?[0-9.]+) 0 Td', raw)]
         self.assertGreater(len(sizes), 9)
-        self.assertGreaterEqual(min(sizes), 6 * pdf_export.LAYOUT_ZOOM)
-        self.assertTrue(all(step == int(step) for step in steps))
-        self.assertGreater(sum(steps) / len(steps), 2.5 * pdf_export.LAYOUT_ZOOM)
+        if self.result['exact_text_metrics']:
+            self.assertGreaterEqual(min(sizes), 6)
+            self.assertLessEqual(max(sizes), 11)
+            strings = [len(glyphs) // 4 for glyphs in re.findall(r'<([0-9A-Fa-f]+)>\s*Tj', raw)]
+            self.assertGreater(max(strings), 20)           # whole lines, not single letters
+        else:
+            zoom = pdf_export.ROUNDED_LAYOUT_ZOOM
+            steps = [float(step) for step in re.findall(r'(-?[0-9.]+) 0 Td', raw)]
+            self.assertGreaterEqual(min(sizes), 6 * zoom)
+            self.assertTrue(all(step == int(step) for step in steps))
+            self.assertGreater(sum(steps) / len(steps), 2.5 * zoom)
+
+    def test_bundled_background_goes_into_the_pdf_exactly_as_shipped(self):
+        # The parchment is not drawn by the exporting browser: the bitmap in plates/ is copied
+        # into the PDF byte for byte, so every platform prints the same pixels.
+        import hashlib
+        manifest = json.loads((Path(pdf_export.__file__).with_name('plates') / 'manifest.json').read_text(encoding='utf-8'))
+        shipped = {plate['sha256'] for entry in manifest['backgrounds'] for plate in entry['plates'].values()}
+        found = set()
+        for page in PdfReader(self.root / 'deck.pdf').pages:
+            for name, item in page['/Resources'].get('/XObject', {}).items():
+                item = item.get_object()
+                if item.get('/Subtype') == '/Image' and int(item['/Width']) > 500:
+                    found.add(hashlib.sha256(item._data).hexdigest())
+        self.assertTrue(found)
+        self.assertLessEqual(found, shipped)
 
 
 if __name__ == '__main__':

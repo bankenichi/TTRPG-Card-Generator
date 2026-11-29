@@ -341,7 +341,7 @@ class EngineOutputTest(unittest.TestCase):
         # 11.5px body text; the ceiling stops the body, not those ratios.
         _, document = generate(['Text.'])
         self.assertIn('const ratio = (size - MIN_SIZE) / (11.5 - MIN_SIZE);', document)
-        self.assertIn("title.style.setProperty('font-size', Math.max(size * 1.04, 7) + 'px', 'important');", document)
+        self.assertIn("title.style.setProperty('font-size', snap(Math.max(size * 1.04, 7)) + 'px', 'important');", document)
         self.assertEqual((layout.shrink_ratio(4.5), layout.shrink_ratio(11.5)), (0.0, 1.0))
         self.assertAlmostEqual(layout.line_height(10.0), round(1.1 + 5.5 / 7 * 0.25, 2) * 10.0)
 
@@ -349,7 +349,12 @@ class EngineOutputTest(unittest.TestCase):
         _, document = generate(['Text.'])
         self.assertEqual(layout.READABLE_FONT, 7.0)
         self.assertGreaterEqual(layout.SMALL_PRINT, 0.9 * layout.READABLE_FONT)
-        self.assertEqual(document.count(f'Math.max(size * 0.70, {layout.SMALL_PRINT})'), 2)
+        # The type line and the footer share one size. Like every derived size it is rounded
+        # down to a quarter pixel, the only sizes Windows and Android draw alike, so the
+        # smallest print is 6.25px.
+        self.assertEqual(document.count(f'const small = snap(Math.max(size * 0.70, {layout.SMALL_PRINT}));'), 1)
+        self.assertIn('const snap = (size) => Math.floor(size * 4 + 1e-6) / 4;', document)
+        self.assertGreaterEqual(int(layout.SMALL_PRINT * 4) / 4, 0.89 * layout.READABLE_FONT)
 
 
 if __name__ == '__main__':

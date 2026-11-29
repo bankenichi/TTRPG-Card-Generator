@@ -874,7 +874,7 @@ def generate_html(payload, output_html_path=None):
     <html lang="en">
     <head><meta charset="UTF-8"><title>Custom TTRPG Deck</title>
         <style>
-            @import url('https://fonts.googleapis.com/css2?family=Open+Sans:ital,wght@0,400;0,700;1,400&display=swap');
+            @import url('https://fonts.googleapis.com/css2?family=Open+Sans:ital,wght@0,400;0,700;1,400;1,700&display=swap');
             * {{ box-sizing: border-box; }}
             body {{ font-family: 'Open Sans', sans-serif; background-color: #2b2b2b; margin: 0; padding: 20px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
             @media print {{ body {{ background-color: white; padding: 0; }} @page {{ size: letter; margin: 0; }} }}
@@ -901,14 +901,14 @@ def generate_html(payload, output_html_path=None):
             
             .card-table-block {{ display: block; width: 100%; max-width: 100%; break-inside: avoid; }}
             .card-table {{ border-color: var(--primary); color: #111111; width: 100%; table-layout: auto; border-collapse: collapse; margin-bottom: 0.4em; }}
-            .card-table th, .card-table td {{ border-color: var(--primary); border: 1px solid; padding: 2px 4px; text-align: left; font-size: 0.9em !important; min-width: 0; max-width: 100%; word-wrap: break-word; white-space: normal; vertical-align: top; }}
+            .card-table th, .card-table td {{ border-color: var(--primary); border: 1px solid; padding: 2px 4px; text-align: left; font-size: var(--cell-size, 0.9em) !important; font-family: var(--cell-font, inherit); min-width: 0; max-width: 100%; word-wrap: break-word; white-space: normal; vertical-align: top; }}
             .card-table th {{ color: var(--primary); background-color: rgba(0,0,0,0.05); }}
             .card-table.compact th, .card-table.compact td {{ padding-top: 1px; padding-bottom: 1px; }}
             .card-table tr {{ break-inside: avoid; page-break-inside: avoid; }}
             .card-table thead {{ display: table-row-group; break-after: avoid; }}
             .card-table tbody tr:nth-child(even) {{ background-color: color-mix(in srgb, var(--primary) 10%, transparent); }}
             
-            .auto-w {{ width: 1%; white-space: nowrap !important; }}
+            .auto-w {{ width: 1%; white-space: nowrap !important; }}  /* the fit script's setColumns knows these two widths */
             .text-center {{ text-align: center !important; }}
             .text-right {{ text-align: right !important; }}
             .text-left {{ text-align: left !important; }}
@@ -1018,13 +1018,95 @@ def generate_html(payload, output_html_path=None):
 
     html_content.append("""
         <script>
-            window.onload = function() {
+            window.onload = async function() {
                 const MAX_BODY_SIZE = __MAX_BODY_SIZE__;
                 const VALID_SIZES = [11.5, 11.25, 11.0, 10.75, 10.5, 10.25, 10.0, 9.75, 9.5, 9.25, 9.0, 8.75, 8.5, 8.25, 8.0, 7.75, 7.5, 7.25, 7.0, 6.75, 6.5, 6.25, 6.0, 5.75, 5.5, 5.25, 5.0, 4.75, 4.5].filter(size => size <= MAX_BODY_SIZE);
                 const MIN_SIZE = VALID_SIZES[VALID_SIZES.length - 1]; 
+                // Every font size is a whole number of quarter pixels, rounded down. They are the only
+                // sizes that Windows and Android draw alike: Chromium cuts a font size to 1/100 px and
+                // Android's text engine then cuts it to 1/64 px (9.88px is drawn at 9.875px there), which
+                // moved letters apart between the two platforms. Rounding down keeps the title, the type
+                // line, the footer and table cells within the room they had.
+                const snap = (size) => Math.floor(size * 4 + 1e-6) / 4;
+                // Each size has its own Open Sans family whose line metrics are fixed for that size
+                // (the app's font stylesheet defines them; see render_assets.font_css), so Android
+                // puts every baseline where Windows does. A browser that shows the deck with Google's
+                // own stylesheet has no such families and uses plain Open Sans.
+                const face = (size) => "'Open Sans " + size + "px', 'Open Sans', sans-serif";
+                await Promise.all([...document.fonts].filter(item => /Open Sans [0-9]/.test(item.family)).map(item => item.load().catch(() => null)));
+                // Table columns. The browser works their widths out in fractions and then rounds, and
+                // Chromium versions round differently: the desktop exporter's and an older Android
+                // WebView disagree by 1/64 px on some tables, which moves every letter in them. So the
+                // columns are set here, by the arithmetic the browser uses (the CSS width distribution)
+                // on what every version measures alike: the table's width, each column's width with
+                // nothing wrapped, the width of its widest wrapped line, and the padding and borders
+                // around it. (A column's narrowest width is not asked of the browser, because versions
+                // round that differently too.) Each width is
+                // rounded down to 1/64 px and the last column that takes up slack gets the rest, as in
+                // the desktop exporter's Chromium, whose tables this leaves as they were. A table whose
+                // widths the arithmetic does not reproduce, or that does not come out as set, is left
+                // to the browser.
+                const sum = (values) => values.reduce((total, value) => total + value, 0);
+                const lines = document.createRange();
+                const textWidth = (cell) => {
+                    let left = Infinity, right = -Infinity;
+                    lines.selectNodeContents(cell);
+                    for (const box of lines.getClientRects()) if (box.width) { left = Math.min(left, box.left); right = Math.max(right, box.right); }
+                    return right > left ? right - left : 0;
+                };
+                // Per column: the first cell that spans only it, that cell's width, and the widest text in such cells.
+                const measureColumns = (table) => {
+                    const first = [], cells = [], text = [];
+                    for (const row of table.rows) { let index = 0; for (const cell of row.cells) {
+                        if (cell.colSpan === 1) { if (!first[index]) { first[index] = cell; cells[index] = cell.getBoundingClientRect().width; } text[index] = Math.max(text[index] || 0, textWidth(cell)); }
+                        index += cell.colSpan; } }
+                    const count = Math.max(0, ...[...table.rows].map(row => sum([...row.cells].map(cell => cell.colSpan))));
+                    for (let index = 0; index < count; index++) if (!first[index]) return null;
+                    return count ? {first, cells, text} : null;
+                };
+                // What a cell is wider than its content by: its padding and its share of the borders.
+                const ruler = document.createElement('div');
+                const around = (cell) => { cell.append(ruler); const width = cell.getBoundingClientRect().width - ruler.getBoundingClientRect().width; ruler.remove(); return width; };
+                const share = (total, low, high, percent) => {
+                    const wanted = low.map((value, index) => percent[index] ? Math.max(value, percent[index] / 100 * total) : value);
+                    if (total <= sum(low)) return low.slice();
+                    if (total <= sum(wanted)) return low.map((value, index) => value + (wanted[index] - value) * (total - sum(low)) / (sum(wanted) - sum(low)));
+                    const top = high.map((value, index) => percent[index] ? wanted[index] : value);
+                    if (total <= sum(top)) return wanted.map((value, index) => value + (top[index] - value) * (total - sum(wanted)) / (sum(top) - sum(wanted)));
+                    const flexible = sum(high.filter((value, index) => !percent[index])), excess = total - sum(top);
+                    return top.map((value, index) => value + (flexible ? (percent[index] ? 0 : excess * high[index] / flexible) : excess * percent[index] / sum(percent)));
+                };
+                const releaseColumns = (table) => { table.querySelectorAll(':scope > colgroup.fitted-columns').forEach(group => group.remove()); table.style.removeProperty('table-layout'); };
+                const setColumns = (table) => {
+                    releaseColumns(table);
+                    const natural = measureColumns(table), kept = table.style.width;
+                    if (!natural) return;
+                    const extra = natural.first.map(around);
+                    table.style.width = 'max-content'; const unwrapped = measureColumns(table);
+                    table.style.width = 'min-content'; const wrapped = measureColumns(table);
+                    table.style.width = kept;
+                    const high = unwrapped.cells, low = wrapped.text.map((value, index) => value + extra[index]);
+                    // The widths the stylesheet gives the .auto-w and .col-2 cells, in percent.
+                    const percent = high.map(() => 0);
+                    for (const row of table.rows) { let index = 0; for (const cell of row.cells) {
+                        if (cell.colSpan === 1) { if (cell.matches('.auto-w')) percent[index] = Math.max(percent[index], 1); if (cell.matches('.col-2')) percent[index] = Math.max(percent[index], 16.666); }
+                        index += cell.colSpan; } }
+                    const total = sum(natural.cells), widths = share(total, low, high, percent).map(value => Math.floor(value * 64 + 1e-9) / 64);
+                    const last = percent.lastIndexOf(0) < 0 ? widths.length - 1 : percent.lastIndexOf(0);
+                    widths[last] = 0; widths[last] = total - sum(widths);
+                    // The browser's own widths are these to within its rounding; anything further off is a table this arithmetic does not describe.
+                    if (widths.some((value, index) => Math.abs(value - natural.cells[index]) > 3 / 64)) return;
+                    const group = document.createElement('colgroup'); group.className = 'fitted-columns';
+                    for (const value of widths) { const column = document.createElement('col'); column.style.width = value + 'px'; group.append(column); }
+                    table.prepend(group); table.style.tableLayout = 'fixed';
+                    if (measureColumns(table).cells.some((value, index) => Math.abs(value - widths[index]) > 0.001)) releaseColumns(table);
+                };
+                // Only where one CSS pixel is one device pixel, as in both PDF exporters: elsewhere the browser rounds to other fractions.
+                const exactPixels = window.devicePixelRatio === 1 && (parseFloat(getComputedStyle(document.documentElement).zoom) || 1) === 1;
                 document.querySelectorAll('.card').forEach(card => {
                     const wrapper = card.querySelector('.content-wrapper'), inner = card.querySelector('.content-inner'), header = card.querySelector('.header'), divider = card.querySelector('.header-divider'), title = card.querySelector('.title'), meta = card.querySelector('.meta'), icon = card.querySelector('.icon'), footer = card.querySelector('.card-footer');
                     if (!wrapper || !inner) return;
+                    const enlarged = [...card.querySelectorAll('.card-footer [style*="font-size: 1.4em"]')];
                     const isLandscape = card.classList.contains('landscape');
                     const isOverflowing = () => {
                         if (isLandscape) { card.style.setProperty('transform', 'none', 'important'); void card.offsetHeight; }
@@ -1041,21 +1123,38 @@ def generate_html(payload, output_html_path=None):
                     };
                     const applySize = (size) => {
                         const ratio = (size - MIN_SIZE) / (11.5 - MIN_SIZE);
+                        const small = snap(Math.max(size * 0.70, 6.3));
                         inner.style.setProperty('font-size', size + 'px', 'important');
+                        inner.style.setProperty('font-family', face(size));
+                        inner.style.setProperty('--cell-size', snap(size * 0.9) + 'px');
+                        inner.style.setProperty('--cell-font', face(snap(size * 0.9)));
                         inner.style.setProperty('line-height', (1.1 + ratio * 0.25).toFixed(2), 'important');
-                        if (footer) { footer.style.setProperty('font-size', Math.max(size * 0.70, 6.3) + 'px', 'important'); }
-                        if (title) { title.style.setProperty('font-size', Math.max(size * 1.04, 7) + 'px', 'important'); title.style.setProperty('line-height', (0.95 + ratio * 0.15).toFixed(2), 'important'); }
-                        if (meta) { meta.style.setProperty('font-size', Math.max(size * 0.70, 6.3) + 'px', 'important'); meta.style.setProperty('margin-top', (ratio * 4).toFixed(1) + 'px', 'important'); }
+                        if (footer) { footer.style.setProperty('font-size', small + 'px', 'important'); footer.style.setProperty('font-family', face(small)); enlarged.forEach(mark => { mark.style.setProperty('font-size', snap(small * 1.4) + 'px'); mark.style.setProperty('font-family', face(snap(small * 1.4))); }); }
+                        if (title) { title.style.setProperty('font-size', snap(Math.max(size * 1.04, 7)) + 'px', 'important'); title.style.setProperty('font-family', face(snap(Math.max(size * 1.04, 7)))); title.style.setProperty('line-height', (0.95 + ratio * 0.15).toFixed(2), 'important'); }
+                        if (meta) { meta.style.setProperty('font-size', small + 'px', 'important'); meta.style.setProperty('font-family', face(small)); meta.style.setProperty('margin-top', (ratio * 4).toFixed(1) + 'px', 'important'); }
                         if (icon) { icon.style.setProperty('width', Math.max(size * 2.9, 12) + 'px', 'important'); icon.style.setProperty('height', Math.max(size * 2.9, 12) + 'px', 'important'); }
                         if (header) { header.style.setProperty('gap', Math.max(size * 1.0, 2) + 'px', 'important'); header.style.setProperty('margin-bottom', (ratio * 2).toFixed(1) + 'px', 'important'); }
                         if (divider) { divider.style.setProperty('height', (3 + ratio * 7).toFixed(1) + 'px', 'important'); divider.style.setProperty('margin', (0.5 + ratio * 5.5).toFixed(1) + 'px auto', 'important'); }
                     };
-                    for (let i = 0; i < VALID_SIZES.length; i++) { applySize(VALID_SIZES[i]); if (!isOverflowing()) break; }
+                    const tables = exactPixels ? [...inner.querySelectorAll('table.card-table')] : [];
+                    tables.forEach(releaseColumns);
+                    let step = 0;
+                    for (; step < VALID_SIZES.length; step++) { applySize(VALID_SIZES[step]); if (!isOverflowing()) break; }
+                    // Columns are measured with the card upright, like everything else here.
+                    const setAllColumns = () => {
+                        if (isLandscape) { card.style.setProperty('transform', 'none', 'important'); void card.offsetHeight; }
+                        tables.forEach(setColumns);
+                        if (isLandscape) { card.style.removeProperty('transform'); void card.offsetHeight; }
+                    };
+                    if (tables.length) setAllColumns();
+                    // Set columns are the browser's own to within 1/64 px. Should that ever push a card over, smaller sizes are tried with their columns set.
+                    while (tables.length && isOverflowing() && ++step < VALID_SIZES.length) { tables.forEach(releaseColumns); applySize(VALID_SIZES[step]); setAllColumns(); }
                 });
             };
         </script></body></html>""".replace('__MAX_BODY_SIZE__', str(card_layout.MAX_FONT)))
     
-    with open(output_html_path, 'w', encoding='utf-8') as f: f.write("\n".join(html_content))
+    # "\n" line ends on every platform: the same request gives the same file on Windows and Android.
+    with open(output_html_path, 'w', encoding='utf-8', newline='\n') as f: f.write("\n".join(html_content))
     
     return {
         "card_count": len(condensed_items),
@@ -1117,7 +1216,7 @@ def generate_backs_html(payload, output_html_path="Custom_Deck_Backs.html"):
         
     html_content.append("</div></body></html>")
     
-    with open(output_html_path, 'w', encoding='utf-8') as f:
+    with open(output_html_path, 'w', encoding='utf-8', newline='\n') as f:
         f.write("\n".join(html_content))
         
     return True

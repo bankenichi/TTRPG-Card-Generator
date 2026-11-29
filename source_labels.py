@@ -86,8 +86,11 @@ class _SourceLabels(HTMLParser):
 
 def apply_source_labels(path,labels=None,data_root=None):
     path=Path(path);parser=_SourceLabels(load_source_labels(data_root) if labels is None else labels)
-    original=path.read_text(encoding='utf-8');parser.feed(original);parser.close()
+    # Line ends are kept as they are: decks are written with "\n" on every platform.
+    with path.open(encoding='utf-8',newline='') as source:original=source.read()
+    parser.feed(original);parser.close()
     if parser.capture:raise ValueError('Generated source metadata span is incomplete')
     result=''.join(parser.output)
-    if result!=original:path.write_text(result,encoding='utf-8')
+    if result!=original:
+        with path.open('w',encoding='utf-8',newline='') as output:output.write(result)
     return {'changed_labels':parser.changed,'sources':parser.used}

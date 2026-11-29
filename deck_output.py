@@ -23,11 +23,14 @@ def write_batches(path, sheets_per_batch=BATCH_SHEETS, platform='desktop'):
     """
     from workbench_ui import render_viewer
     path = Path(path)
-    text = path.read_text(encoding='utf-8')
+    # Line ends are kept as they are ("\n" from the engine on every platform).
+    with path.open(encoding='utf-8', newline='') as source:
+        text = source.read()
     head, sheets, tail = split_document(text)
     paths = [path.with_name(f'{path.stem}_sheet_{i+1:04d}.html') for i in range(len(sheets))]
     for output, sheet in zip(paths, sheets):
-        output.write_text(head + sheet + tail, encoding='utf-8')
+        with output.open('w', encoding='utf-8', newline='') as target:
+            target.write(head + sheet + tail)
     manifest = {'files': [p.name for p in paths], 'sheet_count': len(sheets),
                 'kind': 'Backs' if path.stem.endswith('Backs') else 'Cards', 'platform': platform}
     path.with_suffix('.manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
