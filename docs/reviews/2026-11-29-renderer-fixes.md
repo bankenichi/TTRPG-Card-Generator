@@ -178,7 +178,7 @@ Final desktop deck against `desktop/baseline.json` (Android against
 
 Card count change per item: 6,231 unchanged, 3,462 one more, 331 two more, 91
 three or more, 68 one fewer. The largest is The Infernal Machine of Lum the
-Mad, a single table of long rows, from 10 cards to 32.
+Mad, a single table of long rows, from 20 cards to 42.
 
 Wording changes by cause (items affected):
 
