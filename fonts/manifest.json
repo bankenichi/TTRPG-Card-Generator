@@ -26,5 +26,12 @@
     "weight": "700",
     "url": "https://fonts.gstatic.com/s/opensans/v44/memSYaGs126MiZpBA-UvWbX2vVnXBbObj2OVZyOOSr4dVJWUgsg-1y4n.ttf",
     "sha256": "75367e6da7d914eaed87883ba51b2a2b5816b5cdbb39f96ec5c81a5b032bfd5a"
+  },
+  {
+    "file": "NotoSansSymbols2-suits.ttf",
+    "fallback": "U+2660-2667",
+    "url": "https://fonts.gstatic.com/s/notosanssymbols2/v24/NotoSansSymbols2-suits.ttf",
+    "sha256": "fb8bc935e19f894929dce85b1a4c77430e266b97ceb81ff9f8928a50aa36ccdd",
+    "source": "Noto Sans Symbols 2 v2.008 (SIL OFL 1.1, fonts/OFL-NotoSansSymbols2.txt), subset to the card suits U+2660-2667 with fontTools"
   }
 ]

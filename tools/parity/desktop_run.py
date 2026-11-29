@@ -3,7 +3,9 @@
     python-env\\python.exe -s -X utf8 tools\\parity\\desktop_run.py <instance dir> <out dir> [--no-export] [--sheets 1,4,35]
 
 1. Copies the working tree's tracked files into <instance dir> (the app as it would be installed).
-2. Installs the bundled SRD 5.2.1 archive as its library, exactly as the installer does.
+2. Installs the bundled SRD 5.2.1 archive as its library, exactly as the installer does; or,
+   with --library <tree>, copies that 5eTools-shaped tree's data/ and prerelease/ folders in
+   (for the full library: generators\\data). Use a separate instance dir for each library.
 3. Starts the instance's own server and posts the deck request the workbench sends for
    "every category, no filters, default appearance" to /generate.
 4. Exports the deck with pdf_export.render_pdf (what /export-pdf runs), keeping the fitted
@@ -25,6 +27,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('instance', type=Path); parser.add_argument('out', type=Path)
 parser.add_argument('--no-export', action='store_true'); parser.add_argument('--sheets')
 parser.add_argument('--port', type=int, default=8791)
+parser.add_argument('--library', type=Path)
 args = parser.parse_args()
 instance, out = args.instance.resolve(), args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
@@ -55,7 +58,17 @@ if Path(check.stdout.decode().strip()).resolve() != instance:
 environment = dict(os.environ, PLAYWRIGHT_BROWSERS_PATH=str(REPO / 'pdf-browser'), TTRPG_NO_BROWSER='1', PYTHONDONTWRITEBYTECODE='1')
 
 # 2. The library, installed by the app's own installer code.
-if not (instance / 'generators' / 'data' / 'data' / 'spells' / 'index.json').is_file():
+library_dir = instance / 'generators' / 'data'
+if args.library:
+    source = args.library.resolve()
+    marker = library_dir / '.library-source'
+    if not marker.is_file() or marker.read_text(encoding='utf-8') != str(source):
+        shutil.rmtree(library_dir, ignore_errors=True)
+        for folder in ('data', 'prerelease'):
+            if (source / folder).is_dir():
+                shutil.copytree(source / folder, library_dir / folder)
+        marker.write_text(str(source), encoding='utf-8')
+elif not (library_dir / 'data' / 'spells' / 'index.json').is_file():
     subprocess.run(python + ['-c', "from verified_srd import install_bundled_srd; print(install_bundled_srd('generators/data'))"],
                    cwd=instance, env=environment, check=True)
 
@@ -96,10 +109,13 @@ if not args.no_export:
     if args.sheets:
         files = [files[int(n) - 1] for n in args.sheets.split(',')]
     layouts = out / 'layouts'; shutil.rmtree(layouts, ignore_errors=True)
-    code = ("import json,sys,pdf_export;r=pdf_export.render_pdf(json.loads(sys.argv[1]),sys.argv[2],evidence_dir=sys.argv[3],evidence_sheets=[]);"
-            "r.pop('sheets');print(json.dumps(r))")
+    # The sheet list goes in a file: a whole library's 1,600 names overflow a Windows command line.
+    listing = out / 'export-sheets.json'
+    listing.write_text(json.dumps(files), encoding='utf-8')
+    code = ("import json,sys,pdf_export;r=pdf_export.render_pdf(json.load(open(sys.argv[1],encoding='utf-8')),sys.argv[2],"
+            "evidence_dir=sys.argv[3],evidence_sheets=[]);r.pop('sheets');print(json.dumps(r))")
     (out / 'cards.pdf').unlink(missing_ok=True)
-    done = subprocess.run(python + ['-c', code, json.dumps(files), str(out / 'cards.pdf'), str(layouts)], cwd=instance, env=environment,
+    done = subprocess.run(python + ['-c', code, str(listing), str(out / 'cards.pdf'), str(layouts)], cwd=instance, env=environment,
                           capture_output=True)
     if done.returncode:
         sys.stderr.write(done.stderr.decode('utf-8', 'replace')[-3000:]); sys.exit(1)
