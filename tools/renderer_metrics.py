@@ -43,7 +43,8 @@ MEASURE = r"""() => [...document.querySelectorAll('.card')].map(card => {
   const used = (flex || multicol)
     ? [extent(rects.filter(r => r.left < middle)), extent(rects.filter(r => r.left >= middle))]
     : [extent(rects)];
-  const outside = r => r.left < wb.left - 1.5 || r.right > wb.right + 1.5 || r.top < wb.top - 1.5 || r.bottom > wb.bottom + 1.5;
+  const slack = 1.5 * (parseFloat(getComputedStyle(document.documentElement).zoom) || 1);
+  const outside = r => r.left < wb.left - slack || r.right > wb.right + slack || r.top < wb.top - slack || r.bottom > wb.bottom + slack;
   const blocks = [...inner.querySelectorAll('p,table,li,.card-nested,div')].filter(e =>
     e.tagName !== 'DIV' || e.matches('.card-nested') ||
     ![...e.children].some(child => child.matches('div,p,table,ul,ol,li')));
@@ -74,7 +75,7 @@ FONTS = "() => [...document.querySelectorAll('.card')].map(c => parseFloat(getCo
 
 
 def _measure_range(args):
-    deck, first, last, ideal, scale = args
+    deck, first, last, ideal, scale, zoom = args
     import pdf_export  # noqa: F401  (selects the bundled Chromium)
     from deck_output import split_document
     from pdf_layout import CHECK_OVERFLOW, PRINT_SHEET_CSS
@@ -91,7 +92,7 @@ def _measure_range(args):
         page.emulate_media(media='screen')
         for index in range(first, last):
             page.set_content(head + sheets[index] + tail, wait_until='load', timeout=120000)
-            page.add_style_tag(content=PRINT_SHEET_CSS)
+            page.add_style_tag(content=PRINT_SHEET_CSS + ('html{zoom:%d}' % zoom if zoom > 1 else ''))
             page.evaluate(FIT)
             cards = page.evaluate(MEASURE)
             refused = page.evaluate(CHECK_OVERFLOW)
@@ -110,15 +111,15 @@ def _measure_range(args):
     return output
 
 
-def measure(deck, out, workers, ideal, scale):
+def measure(deck, out, workers, ideal, scale, zoom=1):
     from deck_output import split_document
     count = len(split_document(Path(deck).read_text(encoding='utf-8'))[1])
     step = max(1, -(-count // (workers * 4)))
-    jobs = [(str(deck), start, min(start + step, count), ideal, scale) for start in range(0, count, step)]
+    jobs = [(str(deck), start, min(start + step, count), ideal, scale, zoom) for start in range(0, count, step)]
     started = time.monotonic()
     with multiprocessing.Pool(workers) as pool:
         cards = [card for part in pool.map(_measure_range, jobs, chunksize=1) for card in part]
-    Path(out).write_text(json.dumps({'deck': str(deck), 'device_scale_factor': scale, 'sheets': count, 'cards': cards}), encoding='utf-8')
+    Path(out).write_text(json.dumps({'deck': str(deck), 'device_scale_factor': scale, 'layout_zoom': zoom, 'sheets': count, 'cards': cards}), encoding='utf-8')
     print(f'{len(cards)} cards on {count} sheets measured in {time.monotonic() - started:.0f}s')
 
 
@@ -227,6 +228,7 @@ def main():
     m = sub.add_parser('measure')
     m.add_argument('deck', type=Path); m.add_argument('out', type=Path)
     m.add_argument('--workers', type=int, default=6); m.add_argument('--ideal', action='store_true')
+    m.add_argument('--zoom', type=int, default=1, help='Layout zoom; the exporter lays sheets out at 8 for exact letter spacing')
     m.add_argument('--scale', type=float, default=300 / 96, help='Device scale factor; the exporter prints at 300/96')
     s = sub.add_parser('summary'); s.add_argument('reports', type=Path, nargs='+')
     o = sub.add_parser('orientation'); o.add_argument('reports', type=Path, nargs='+')
@@ -236,7 +238,7 @@ def main():
             print(path); print(json.dumps(orientation(path), indent=1))
         return
     if args.command == 'measure':
-        measure(args.deck, args.out, args.workers, args.ideal, args.scale)
+        measure(args.deck, args.out, args.workers, args.ideal, args.scale, args.zoom)
     else:
         for path in args.reports:
             print(path); print(json.dumps(summarize(path), indent=1))
