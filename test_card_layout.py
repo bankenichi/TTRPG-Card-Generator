@@ -91,6 +91,14 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual((short.layout, short.columns, len(short.cards)), ('portrait', 1, 1))
         self.assertEqual((long.layout, long.columns), ('landscape', 2))
 
+    def test_planner_keeps_two_percent_of_the_text_area_in_reserve(self):
+        # Chosen by the user on 2026-11-29: 4% cost about 250 cards for one
+        # card that would otherwise print at 6.75px.
+        self.assertEqual(layout.SAFETY, 0.02)
+        frame = layout.frame_for({'name': 'Test Item', 'source': 'TST'}, [])
+        room = frame.room('portrait', 8.0, False)
+        self.assertAlmostEqual(frame.usable('portrait', 8.0, False), room * 0.98 - 2.0 - 0.4 * 8.0)
+
     def test_items_split_instead_of_shrinking_below_the_readable_size(self):
         planned = plan([SENTENCE * 3] * 40)
         self.assertGreater(len(planned.cards), 2)

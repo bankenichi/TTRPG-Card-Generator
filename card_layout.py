@@ -44,8 +44,9 @@ SMALL_PRINT = 6.3
 EMERGENCY_FONT = 4.5
 FONT_STEP = 0.25
 # Share of the content height the planner leaves unused, to absorb the gap
-# between its estimate and a real browser's layout.
-SAFETY = 0.04
+# between its estimate and a real browser's layout. 2% was chosen by the user
+# on 2026-11-29 after measuring it in export Chromium and the Android WebView.
+SAFETY = 0.02
 
 _UNITS = font_metrics.UNITS_PER_EM
 _FACES = (font_metrics.REGULAR, font_metrics.BOLD, font_metrics.ITALIC)

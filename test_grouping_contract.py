@@ -88,7 +88,7 @@ class GroupingContractTest(unittest.TestCase):
     # change to the renderer.
     def test_layout_planner_is_frozen(self):
         text=Path(engine.__file__).with_name('card_layout.py').read_text(encoding='utf-8')
-        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'329a66886d2b1bcfd5b53c77efbf228334e032402fcfb422e5857d254eae036c')
+        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'b30ecdd692ba7849eabc694c3fbaecbba003e2f0a85ea8eeaa33c621ce7167cd')
 
     def test_engine_is_frozen_outside_item_grouping(self):
         text=Path(engine.__file__).read_text(encoding='utf-8')
