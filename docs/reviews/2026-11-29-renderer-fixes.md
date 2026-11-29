@@ -239,8 +239,6 @@ items use the two-column layout, and Mysterious Deck takes 5 cards instead of
 - 736 two-column cards still differ by more than a quarter of the column.
   They hold a table or heading group that may not be broken.
 - 179 split items have parts more than 1px apart, for the same reason.
-- `{@book}` still prints its chapter and section inline ("Trade, Chapter 7
-  (Trade)"). It looked deliberate and was left alone.
 - A class's progression table is a separate item with the same title as the
   class text, so a deck can hold "Alchemist" and "Alchemist 1/4".
 - Race and subrace merging can repeat a table (Dragonborn variants).
@@ -249,11 +247,157 @@ items use the two-column layout, and Mysterious Deck takes 5 cards instead of
 - Embedded stat blocks and images are left out by design.
 - Generating the full database takes about 40 to 60 seconds, up from 30.
 
+## Follow-up: portrait first, a size ceiling, book references
+
+Three changes requested after the first round. The figures above describe the
+first round; this section is the current state.
+
+### What changed
+
+1. **Portrait first.** Every item, whatever its type or tables, is laid out
+   by the same rule (`card_layout._choose`):
+   - the layout that needs the fewest cards at 7px wins;
+   - among those, portrait wins if the item fits it at the standard size
+     (`PORTRAIT_FONT`, 8.5px);
+   - otherwise the layout that prints largest wins, two columns on a tie;
+   - one long-lined landscape column is used only for a table too wide for
+     the other columns, or for the old "wide table" items when it prints
+     larger.
+   Before, monsters and items with several tables never tried portrait, and
+   items with a four-column table went straight to landscape.
+2. **A body-size ceiling of 10px** (`card_layout.MAX_FONT`, one constant
+   shared with the fit script). Title, headings, table cells, type line and
+   footer keep their ratios to the body and stop with it. A capped card keeps
+   its text at the top, as every card does; the space left stays empty. The
+   ceiling adds no cards.
+3. **`{@book}` prints only its display text** ("the Random Individual
+   Treasure table"), like every other tag.
+
+Two smaller planner fixes came with it. When no layout can hold a table whole,
+each layout is now tried on its own (tighten rows, then divide) and the best
+is kept; before, the layout was fixed first. And whole blocks are shared out
+over split cards by trying the nearest break that fits, not only the nearest.
+
+### Why 10px
+
+- Open Sans has a tall x-height (0.535 em). At 11.5px it prints with a 1.6mm
+  x-height, about that of 10pt book text; rules text on printed game cards
+  is usually set smaller. 10px prints at 7.5pt with a 1.4mm x-height.
+- The standard size is 8.5px and the minimum 7px, so 10px gives the same
+  step above the standard as below it.
+- At the old 11.5px maximum the median card that reached it used 46% of its
+  text area. Short cards were being blown up to fill space.
+- `output/renderer-fixes/font-ceiling/comparison.html` shows eight SRD cards
+  at 9.5, 10, 10.5 and 11.5px. Cards a ceiling would cap, counted on the
+  decks fitted at 11.5px: 9.5px caps 3,392 of 16,655 (SRD 694 of 1,905), 10px
+  caps 3,057 (SRD 652), 10.5px caps 2,629 (SRD 557).
+
+### Before and after
+
+"Before" is the first round of this review. Desktop and Android give the same
+numbers; both were fitted in desktop Chromium. The parent agent measured the
+SRD deck in the real Android WebView separately.
+
+| | Full DB before | Full DB after | SRD before | SRD after |
+|---|---|---|---|---|
+| Cards | 16,673 | 16,655 | 1,912 | 1,905 |
+| Sheets | 1,865 | 1,862 | 218 | 217 |
+| Portrait cards | 4,976 | 7,904 | 864 | 1,225 |
+| Landscape, two columns | 11,523 | 8,673 | 985 | 668 |
+| Landscape, one column | 174 | 78 | 63 | 12 |
+| Landscape cards at 10px or more | 78 | 15 | 29 | 1 |
+| Largest body size | 11.5px | 10px | 11.5px | 10px |
+| Median body size | 8.25px | 8.25px | 9.25px | 9.25px |
+| Overflowing cards | 0 | 0 | 0 | 0 |
+| Cards under 7px | 3 | 2 | 0 | 0 |
+| Two-column cards differing by over 25% | 736 | 171 | 56 | 9 |
+| Split items with parts over 2px apart | 84 | 66 | 4 | 3 |
+
+Body size per orientation, after:
+
+| | Cards | Median | 7-7.75px | 8-8.25px | 8.5-9.75px | 10px |
+|---|---|---|---|---|---|---|
+| Full DB, portrait | 7,904 | 9.25px | 1,184 | 829 | 2,731 | 3,160 |
+| Full DB, landscape two columns | 8,673 | 8.25px | 3,421 | 3,025 | 2,216 | 11 |
+| Full DB, landscape one column | 78 | 7.75px | 41 | 27 | 6 | 4 |
+| SRD, portrait | 1,225 | 10px | 117 | 79 | 366 | 663 |
+| SRD, landscape two columns | 668 | 8.25px | 256 | 217 | 194 | 1 |
+| SRD, landscape one column | 12 | 8px | 0 | 11 | 1 | 0 |
+
+Smallest and largest printed size per element, after:
+
+| Element | SRD | Full database |
+|---|---|---|
+| Body | 7 to 10px | 6.5 to 10px (2 cards under 7px) |
+| Table cells | 6.3 to 9px | 6.3 to 9px |
+| Headings in the text | 7 to 10px | 6.5 to 10px |
+| Title | 7.28 to 10.4px | 7 to 10.4px |
+| Type and source line | 6.3 to 7px | 6.3 to 7px |
+| Footer | 6.3 to 7px | 6.3 to 7px |
+
+The two cards under 7px are Bestial Form 2/2 (6.5px) and Mantle of Fury
+(6.75px), the nested psionic lists noted earlier.
+
+Landscape cards that still print large are there because portrait cannot hold
+them at 8.5px: 2,216 two-column cards sit between 8.5 and 9.75px. A stat block
+often packs better in two columns, because its ability table fills one column
+instead of a full-width strip.
+
+### The reported cases
+
+| Item | Before | After |
+|---|---|---|
+| Mad Maggie, Banrion, Emo, Hag of the Fetid Gaze | landscape, 9.5px | portrait, 10px |
+| Arrow, Arrows (20) | landscape one column, 10.25px | portrait, 10px |
+| Horn of Valhalla | 2 landscape cards, 9.5 and 10.5px | 1 portrait card, 7.25px |
+| Swarm of Insects | 2 landscape cards, 10.5 and 9.25px | 2 portrait cards, 9.25px |
+| White Dragon Wyrmling, Young White Dragon | 2 landscape, 10.25 and 9.25px | 2 portrait, 9.25px |
+| Confusion | 2 landscape, 10.75 and 8.25px | 2 portrait, 10 and 9.25px |
+| Reincarnate | 2 landscape, 10.75 and 8.5px | 2 portrait, 10 and 8.75px |
+| Control Weather | 2 landscape, 7.25 and 10.5px | 2 landscape, 7.25 and 10px |
+
+Why the short items are split at all: at 7px they do not fit one card in any
+layout. Swarm of Insects needs 292px of a 244px portrait column and three
+landscape columns; the two dragons and Reincarnate are similar. Two cards
+then hold little each and are fitted large. Confusion misses one portrait
+card by 3px, inside the planner's 4% margin. Control Weather has three tables
+that stay whole, so its cards cannot be evened out.
+
+Experiment, not adopted: with the margin at 2% the full database is 16,404
+cards with 3 under 7px in export Chromium, and with no margin 16,124 cards
+with 12 under 7px (none under 6.5px). Android's WebView measures text without
+the pixel rounding that gives the export some slack, so the margin was left
+at 4% until that is measured there.
+
+Four items take one card more than before (Guild Artisan and its two
+variants, Gnome): the layout that keeps their tables whole needs it. Keeping
+a table whole ranks above saving a card.
+
+### Changed cards against the first-round baselines
+
+- Item order unchanged; 7,791 items and 12,157 cards byte-identical.
+- 1,477 items changed orientation at the same card count.
+- 890 items kept their card count and orientation but are split at different
+  points or reworded.
+- 21 items use fewer cards (one of them two fewer), 4 use one more.
+- Wording: 217 items changed by the `{@book}` fix (2,684 uses in the data),
+  nothing else. One flagged difference was read by hand: a heading that is
+  only a colon now starts a card, which the comparison joined to the previous
+  word before.
+- SRD: no wording change. Android text is identical to desktop; SRD cards are
+  byte-identical.
+
+New baselines: `desktop-orientation-ceiling-2026-11-29` and
+`android-orientation-ceiling-2026-11-29`. The gate passes against both. The
+tripwire hashes in both repositories were refreshed once for all three
+changes.
+
 ## How to reproduce
 
 ```
 python tools/renderer_metrics.py measure <deck.html> <metrics.json> [--ideal]
 python tools/renderer_metrics.py summary <metrics.json>
+python tools/renderer_metrics.py orientation <metrics.json>
 python tools/parsing_inventory.py <data root> <report.json> --catalog <catalog.json>
 python tools/tag_rewrites.py <data root> <old parser_utils.py> <rewrites.json>
 python tools/compare_decks.py <before.html> <after.html> <report.json> --rewrites <rewrites.json>
