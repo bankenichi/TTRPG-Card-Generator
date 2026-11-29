@@ -243,6 +243,20 @@ class RealBrowserTest(unittest.TestCase):
         self.assertIn('FOCUS 0', first); self.assertIn('FOCUS 8', first); self.assertIn('FOCUS 11', second)
         self.assertEqual(list(self.root.glob('.render-*')), [])
 
+    def test_an_export_checks_its_first_sheet_in_full_and_the_rest_cheaply(self):
+        # Production keeps the guards a user needs; the full proof is VERIFY's (tests, parity runs).
+        first, second = self.result['sheets']
+        self.assertTrue(first['layout_unchanged'])
+        self.assertIn('text_signature', first)
+        self.assertEqual(set(second) - {'pdf_background_fill_joins'}, {'sheet'})
+        self.assertEqual((self.result['layout_verified'], self.result['text_verified']), (False, False))
+
+    def test_verify_checks_every_sheet_and_every_page(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = pdf_export.render_pdf([self.root / 'deck.html'], Path(folder) / 'deck.pdf', max_workers=2, verify=True)
+        self.assertTrue(all(sheet['layout_unchanged'] and 'text_signature' in sheet for sheet in result['sheets']))
+        self.assertEqual((result['layout_verified'], result['text_verified']), (True, True))
+
     def test_progress_tells_the_workbench_what_it_shows(self):
         # ui/workbench.js reads these fields while it polls /export-status.
         self.assertEqual(self.progress[0], {'state': 'rendering', 'phase': 'rendering', 'completed_sheets': 0, 'total_sheets': 2})

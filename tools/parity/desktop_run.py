@@ -28,6 +28,8 @@ parser.add_argument('instance', type=Path); parser.add_argument('out', type=Path
 parser.add_argument('--no-export', action='store_true'); parser.add_argument('--sheets')
 parser.add_argument('--port', type=int, default=8791)
 parser.add_argument('--library', type=Path)
+# The export as users get it: no evidence, so only the production checks run (pdf_export.VERIFY).
+parser.add_argument('--production', action='store_true')
 args = parser.parse_args()
 instance, out = args.instance.resolve(), args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
@@ -113,7 +115,9 @@ if not args.no_export:
     listing = out / 'export-sheets.json'
     listing.write_text(json.dumps(files), encoding='utf-8')
     code = ("import json,sys,pdf_export;r=pdf_export.render_pdf(json.load(open(sys.argv[1],encoding='utf-8')),sys.argv[2],"
-            "evidence_dir=sys.argv[3],evidence_sheets=[]);r.pop('sheets');print(json.dumps(r))")
+            "evidence_dir=sys.argv[3] or None,evidence_sheets=[]);r.pop('sheets');print(json.dumps(r))")
+    if args.production:
+        layouts = ''
     (out / 'cards.pdf').unlink(missing_ok=True)
     done = subprocess.run(python + ['-c', code, str(listing), str(out / 'cards.pdf'), str(layouts)], cwd=instance, env=environment,
                           capture_output=True)
