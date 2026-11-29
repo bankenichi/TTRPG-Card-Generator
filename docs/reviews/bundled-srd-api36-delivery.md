@@ -5,7 +5,10 @@ November 10, 2026
 Both apps now offer **Use included SRD 5.2.1**. The offline archive is
 443,357 bytes and contains 40 unchanged game-data files, plus a clean manifest,
 README, attribution and license. Its SHA-256 is
-`e7f0fe67bd30f4db125478c0e6cba54046c535a96a60d6594bf37bffebd75524`.
+`86b915d7096834c1c8003f211ea1d0cf6b1b0410b24e4d486978ecedaf590ac4`.
+(Updated November 28, 2026: a stale build label was removed from the layout
+model, which changed only the manifest's `layout_model_sha256`. The originally
+delivered archive was `e7f0fe67bd30f4db125478c0e6cba54046c535a96a60d6594bf37bffebd75524`.)
 No external database names, links, build inputs or development receipts are
 included in distribution metadata. The data repository's current metadata and
 builder output use the same clean manifest. Historical Git objects are separate.
