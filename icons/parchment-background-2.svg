@@ -24,13 +24,13 @@
     </filter>
   </defs>
   <!-- Base: cooler, slightly greyer parchment -->
-  <rect width="750" height="1050" rx="24" fill="#d4c28e"/>
-  <rect width="750" height="1050" rx="24" fill="#c2a85c" opacity="0.2"/>
-  <rect width="750" height="1050" rx="24" fill="url(#v2-center)"/>
-  <rect width="750" height="1050" rx="24" fill="url(#v2-corner-tl)"/>
-  <rect width="750" height="1050" rx="24" fill="url(#v2-corner-br)"/>
-  <rect width="750" height="1050" rx="24" fill="url(#v2-vignette)"/>
-  <rect width="750" height="1050" rx="24" fill="#a88040" opacity="0.09" filter="url(#v2-noise)"/>
+  <rect width="750" height="1050" rx="0" fill="#d4c28e"/>
+  <rect width="750" height="1050" rx="0" fill="#c2a85c" opacity="0.2"/>
+  <rect width="750" height="1050" rx="0" fill="url(#v2-center)"/>
+  <rect width="750" height="1050" rx="0" fill="url(#v2-corner-tl)"/>
+  <rect width="750" height="1050" rx="0" fill="url(#v2-corner-br)"/>
+  <rect width="750" height="1050" rx="0" fill="url(#v2-vignette)"/>
+  <rect width="750" height="1050" rx="0" fill="#a88040" opacity="0.09" filter="url(#v2-noise)"/>
   <!-- Borders: double rule, slightly more prominent -->
   <rect x="16" y="16" width="718" height="1018" rx="20" fill="none" stroke="#6b5230" stroke-width="4" opacity="0.6"/>
   <rect x="26" y="26" width="698" height="998"  rx="16" fill="none" stroke="#6b5230" stroke-width="1.6" opacity="0.35"/>

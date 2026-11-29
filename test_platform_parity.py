@@ -134,14 +134,14 @@ class BackgroundPlateTest(unittest.TestCase):
         self.assertEqual(sorted(front['sizes']), ['234x330', '330x234'])    # inside a portrait and a landscape card
         self.assertEqual(sorted(back['sizes']), ['240x336'])
         self.assertTrue(all(value.startswith('data:image/jpeg;base64,/9j/') for value in front['sizes'].values()))
-        # The artwork's rounded corners (24 of 750 by 24 of 1050 units), outside of which the card's colour shows.
-        self.assertEqual(front['radius'], ['3.2%', '2.285714%'])
+        # The parchment is square: the card's rounded frame is its only clip, so no pale corner shows.
+        self.assertIsNone(front['radius'])
         self.assertIsNone(back['radius'])
         document = "<div style=\"--bg-uri: url('%s')\"></div>" % front['uri']
         self.assertEqual([plate['name'] for plate in pdf_layout.background_plates(document)], ['parchment-background.svg'])
         self.assertEqual(pdf_layout.background_plates('<div></div>'), [])
 
-    def test_plate_replaces_the_artwork_and_is_clipped_to_its_corners(self):
+    def test_plate_replaces_the_artwork_and_square_artwork_is_not_clipped(self):
         from playwright.sync_api import sync_playwright
         plate = next(item for item in pdf_layout.background_plates() if item['name'] == 'parchment-background.svg')
         style = ('<style>.card{position:relative;width:234px;height:330px;background-color:#f1f8e9}.card::before{content:"";position:absolute;'
@@ -156,7 +156,7 @@ class BackgroundPlateTest(unittest.TestCase):
                 self.assertEqual(page.evaluate(pdf_layout.RASTER_BACKGROUNDS, [{}, [plate]]), {})
                 shown = page.evaluate("[...document.querySelectorAll('.card')].map(card => { const s = getComputedStyle(card, '::before');"
                                       " return [s.backgroundImage.slice(0, 27), s.borderTopLeftRadius]; })")
-                self.assertEqual(shown, [['url("data:image/jpeg;base64', '3.2% 2.28571%']] * 2)
+                self.assertEqual(shown, [['url("data:image/jpeg;base64', '0px']] * 2)
                 self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('.card'), '::before').backgroundImage"),
                                  'url("%s")' % plate['sizes']['234x330'])
                 self.assertEqual(page.evaluate('document.querySelectorAll("style").length'), 2)   # one shared rule set

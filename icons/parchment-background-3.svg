@@ -22,12 +22,12 @@
     </filter>
   </defs>
   <!-- Base: rich ochre -->
-  <rect width="750" height="1050" rx="24" fill="#e8c060"/>
-  <rect width="750" height="1050" rx="24" fill="#d4a030" opacity="0.3"/>
-  <rect width="750" height="1050" rx="24" fill="url(#v3-center)"/>
-  <rect width="750" height="1050" rx="24" fill="url(#v3-horiz)"/>
-  <rect width="750" height="1050" rx="24" fill="url(#v3-vignette)"/>
-  <rect width="750" height="1050" rx="24" fill="#c09020" opacity="0.1" filter="url(#v3-noise)"/>
+  <rect width="750" height="1050" rx="0" fill="#e8c060"/>
+  <rect width="750" height="1050" rx="0" fill="#d4a030" opacity="0.3"/>
+  <rect width="750" height="1050" rx="0" fill="url(#v3-center)"/>
+  <rect width="750" height="1050" rx="0" fill="url(#v3-horiz)"/>
+  <rect width="750" height="1050" rx="0" fill="url(#v3-vignette)"/>
+  <rect width="750" height="1050" rx="0" fill="#c09020" opacity="0.1" filter="url(#v3-noise)"/>
   <!-- Borders: thinner, more refined -->
   <rect x="18" y="18" width="714" height="1014" rx="22" fill="none" stroke="#7a5818" stroke-width="3"   opacity="0.65"/>
   <rect x="30" y="30" width="690" height="990"  rx="16" fill="none" stroke="#7a5818" stroke-width="1"   opacity="0.3"/>

@@ -12,10 +12,12 @@ with the desktop exporter's Chromium, at the 300 DPI the exporters used, and sto
 JPEG. Both exporters hand that file to the browser, which copies JPEG data into the PDF
 unchanged.
 
-A plate is opaque. The artwork is a rounded rectangle, and outside its corners the card's
-own colour shows; the exporters clip the plate to the same rounded rectangle (`radius`), so
-that still holds. Before the artwork is drawn the plate is filled with its base colour
-(`matte`), so the clipped edge carries no foreign colour.
+A plate is opaque. The bundled parchment is square: the card's rounded frame clips it, so the
+parchment reaches the frame all the way round. (Rounded parchment left a pale sliver of the
+card's own colour between its corners and the frame's tighter inner curve.) Artwork that is a
+rounded rectangle still gets its corner (`radius`): the exporters clip the plate to it, so the
+card's own colour shows outside it as it does on screen. Before the artwork is drawn the plate
+is filled with its base colour (`matte`), so a clipped edge carries no foreign colour.
 
 Development tool: needs the pinned Chromium (pdf-browser) and Playwright.
 """
@@ -62,6 +64,8 @@ def shape(svg):
     if not box or not base or (base[1], base[2]) != (box[1], box[2]):
         raise ValueError('Background artwork must start with a full-size rounded rectangle in a plain colour')
     radius = float(base[3])
+    if not radius:
+        return base[4], None    # square artwork: the card's own rounded frame is its only clip
     return base[4], [f'{round(radius / float(box[1]) * 100, 6)}%', f'{round(radius / float(box[2]) * 100, 6)}%']
 
 

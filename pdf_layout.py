@@ -118,9 +118,10 @@ FIT_CARDS = """async()=>{
 # pixels. No two browser builds rasterize the noise filter alike, so the
 # bundled backgrounds are not drawn here at all: their bitmaps ("plates") were
 # drawn once and ship with the app (see tools/build_background_plates.py and
-# background_plates below). A plate is an opaque JPEG; it is clipped to the
-# artwork's own rounded corners, outside of which the card's colour shows as
-# it always did. Chromium copies JPEG data into the PDF as it is, so every
+# background_plates below). A plate is an opaque JPEG. Square artwork (the
+# bundled parchment) is clipped only by the card's frame; artwork with rounded
+# corners is clipped to them, outside of which the card's colour shows as it
+# does on screen. Chromium copies JPEG data into the PDF as it is, so every
 # platform's PDF holds the same bytes.
 #
 # Any other filtered background (the user's own artwork) is still drawn here,
