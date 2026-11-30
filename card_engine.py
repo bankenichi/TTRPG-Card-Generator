@@ -1070,6 +1070,15 @@ def _deck_script():
 def generate_html(payload, output_html_path=None, document_only=False, items_slice=None):
     """The deck for a request. With document_only the deck is returned as result['document']
     and no file is written: deck_build merges a request's categories in memory."""
+    try:
+        return _generate_html(payload, output_html_path, document_only, items_slice)
+    finally:
+        # What the planner measured is kept only while one category is made: a phone generating in
+        # several processes, then exporting, has no memory to keep a library's measurements in.
+        card_layout.clear_caches()
+
+
+def _generate_html(payload, output_html_path, document_only, items_slice):
     if output_html_path is None:
         output_html_path = "Custom_Deck_Cards.html"
 

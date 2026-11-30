@@ -9,6 +9,8 @@ gives the same file on Windows and on Android.
 import os
 import re
 
+from deck_output import share_document_art
+
 EMPTY_DECK = '<!DOCTYPE html><html><body><p>No cards.</p></body></html>'
 ASSET_RULE = re.compile(r'\.asset-[a-f0-9]+\{[^}]*\}')
 
@@ -53,7 +55,7 @@ def generate_part(part, generate_html, labels=None):
     if int(result.get('card_count', 0) or 0) <= 0 or not document:
         return result, None
     document = sanitize_deck(label_sources(document, labels)[0])
-    return result, (document if '<body>' in document.lower() else None)
+    return result, (share_document_art(document) if '<body>' in document.lower() else None)
 
 
 def generate_slice(part, generate_html, labels, items_slice):
@@ -75,7 +77,7 @@ def join_slices(outcomes):
         return {'card_count': 0}, None
     first = outcomes[0][0]
     result = {'card_count': len(cards), 'item_count': first.get('item_count', 0), 'type_counts': first.get('type_counts', {})}
-    return result, assemble_document(cards)
+    return result, share_document_art(assemble_document(cards))
 
 
 def generate_deck(payload, output_html_path, generate_html, work_dir, labels=None, keep_document=False, run_parts=None):
@@ -95,7 +97,7 @@ def generate_deck(payload, output_html_path, generate_html, work_dir, labels=Non
         # Source labels come from the installed library; they are escaped as they are written and
         # the one sanitizing pass that follows covers them as well. Parts are made inert before
         # they are merged (the merge splits on <script>), so the merged deck is not sanitized again.
-        return sanitize_deck(label_sources(document, labels)[0])
+        return share_document_art(sanitize_deck(label_sources(document, labels)[0]))
 
     def done(result, document):
         if keep_document:

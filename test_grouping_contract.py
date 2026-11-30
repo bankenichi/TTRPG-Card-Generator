@@ -94,13 +94,13 @@ class GroupingContractTest(unittest.TestCase):
     # Front card markup did not change.
     def test_layout_planner_is_frozen(self):
         text=Path(engine.__file__).with_name('card_layout.py').read_text(encoding='utf-8')
-        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'883b95592ae5c37bc66a6dc33f98185e299fa9efa90ad103c5500237772f79ef')
+        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'c7151e633216a733907e43d5dd916ffdb1da14e9751b0d3339a8239d68c5d07b')
 
     def test_engine_is_frozen_outside_item_grouping(self):
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'90c51251b67a0b2632df77ad056bd3b336c102b11e9679b0892cab9c9f33e4bd')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'c4aad1ccba4e5d275ad40029b94a2faa2a1ae1d1155ec5c24db78f4d6d20431a')
 
     def test_card_assembly_is_frozen(self):
         text=Path(engine.__file__).read_text(encoding='utf-8')

@@ -86,6 +86,30 @@ def share_art(sheet):
     return ''.join(out)
 
 
+def share_document_art(document):
+    """A whole deck with share_art applied to every sheet and ART_SCRIPT in its script, every other byte kept.
+
+    Done to each category as it is made (deck_build), so a deck never holds every card's own copy of the
+    artwork: a full library is some 400 MB of HTML that way, more than a phone's export can keep in memory."""
+    lowered_body = document.find('<body>')
+    if lowered_body < 0:
+        return document
+    start = lowered_body + len('<body>')
+    end = document.find('<script>', start)
+    if end < 0:
+        end = document.find('</body>', start)
+    if end < 0:
+        return document
+    body, out, position = document[start:end], [], 0
+    while (page := body.find(_PAGE, position)) >= 0:
+        following = body.find(_PAGE, page + len(_PAGE))
+        stop = following if following >= 0 else len(body)
+        out.append(body[position:page]); out.append(share_art(body[page:stop]))
+        position = stop
+    out.append(body[position:])
+    return document[:start] + ''.join(out) + with_art_script(document[end:])
+
+
 def with_art_script(tail):
     """The deck's tail with ART_SCRIPT first in its script, or in a script of its own (a sheet of card backs
     has none)."""
@@ -120,11 +144,13 @@ def write_batches(path, sheets_per_batch=BATCH_SHEETS, platform='desktop', text=
         with path.open(encoding='utf-8', newline='') as source:
             text = source.read()
     head, sheets, tail = split_document(text)
+    # A deck from deck_build has its art shared already (share_document_art); any other is shared here.
+    share = (lambda sheet: sheet) if ART_SCRIPT in tail else share_art
     tail = with_art_script(tail)
     paths = [path.with_name(f'{path.stem}_sheet_{i+1:04d}.html') for i in range(len(sheets))]
     for output, sheet in zip(paths, sheets):
         with output.open('w', encoding='utf-8', newline='') as target:
-            target.write(head + share_art(sheet) + tail)
+            target.write(head + share(sheet) + tail)
     manifest = {'files': [p.name for p in paths], 'sheet_count': len(sheets),
                 'kind': 'Backs' if path.stem.endswith('Backs') else 'Cards', 'platform': platform}
     path.with_suffix('.manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
