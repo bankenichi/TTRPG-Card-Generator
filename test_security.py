@@ -72,7 +72,11 @@ class DatasetMarkupTest(unittest.TestCase):
     def assert_inert(self, html):
         body = html[html.index('<body>'):html.rindex('<script>')]
         lowered = body.lower()
-        for marker in ('<img', '<script', '<iframe', '<svg', '<a ', 'onerror=', 'onmouseover=', 'onclick=', 'onload=',
+        import re
+        # The engine draws its own icons, dividers and watermarks as plain inline shapes; no other <svg> is live.
+        for tag in re.findall(r'<svg\b[^>]*>', lowered):
+            self.assertRegex(tag, r'^<svg class="(icon-art|divider-art|watermark)" aria-hidden="true" ')
+        for marker in ('<img', '<script', '<iframe', '<a ', 'onerror=', 'onmouseover=', 'onclick=', 'onload=',
                        'javascript:'):
             if marker.startswith('on') or marker == 'javascript:':
                 # Inert text may mention these words; they must not sit inside a live tag.

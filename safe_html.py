@@ -57,8 +57,14 @@ def sanitize_prose(value):
 CARD_TAGS = frozenset({
     'div', 'span', 'p', 'strong', 'b', 'i', 'em', 'u', 's', 'sub', 'sup', 'small', 'br', 'hr',
     'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
-    'ul', 'ol', 'li'})
-CARD_ATTRIBUTES = frozenset({'class', 'style', 'title', 'colspan', 'rowspan', 'data-source-id'})
+    'ul', 'ol', 'li',
+    # The engine's inline artwork (card_engine.INLINE_SVG_TAGS): plain shapes, nothing that loads or runs anything.
+    'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polygon', 'polyline'})
+CARD_ATTRIBUTES = frozenset({'class', 'style', 'title', 'colspan', 'rowspan', 'data-source-id', 'aria-hidden',
+    # card_engine.INLINE_SVG_ATTRIBUTES: geometry and paint only (no href, no event handlers).
+    'xmlns', 'viewbox', 'preserveaspectratio', 'width', 'height', 'fill', 'stroke', 'stroke-width',
+    'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'opacity', 'fill-opacity', 'stroke-opacity',
+    'fill-rule', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'points', 'transform'})
 _WS = r'[ \t\n\r\f]'
 _ATTRIBUTE = (_WS + r'+([^ \t\n\r\f"\'<>/=]+)(?:' + _WS + r'*=' + _WS
               + r'*("[^"]*"|\'[^\']*\'|[^ \t\n\r\f"\'=<>`]+))?')
@@ -71,6 +77,8 @@ def _safe_attribute(name, value):
     name = name.lower()
     if name not in CARD_ATTRIBUTES:
         return False
+    if name != 'style' and re.search(r'url\s*\(|javascript:', value, re.I):
+        return False                   # SVG paint and geometry never reference anything
     return not (name == 'style' and re.search(r'javascript:|expression\s*\(|@import', value, re.I))
 
 

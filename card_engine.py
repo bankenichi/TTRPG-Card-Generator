@@ -71,6 +71,100 @@ def load_svg_as_data_uri(filename, force_stretch=False):
         _svg_data_uri_cache[cache_key] = ""
         return ""
 
+# Icons, dividers and watermarks were CSS masks: the SVG only decides where the card's colour shows,
+# by its transparency. A WebView or Chromium prints every mask as a soft-mask group, which costs a
+# third of a sheet's print time. Bundled artwork made only of plain shapes is drawn inline instead,
+# every colour it uses turned into the card's colour (under a mask every colour counts the same) and
+# every opacity kept, so it covers the same pixels. Anything else (uploaded images, gradients, text,
+# references) stays a mask. Only the tags and attributes below are ever emitted, all in safe_html's list.
+INLINE_SVG_TAGS = frozenset({'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polygon', 'polyline'})
+INLINE_SVG_ATTRIBUTES = frozenset({
+    'xmlns', 'viewbox', 'preserveaspectratio', 'width', 'height', 'fill', 'stroke', 'stroke-width',
+    'stroke-linecap', 'stroke-linejoin', 'stroke-miterlimit', 'opacity', 'fill-opacity', 'stroke-opacity',
+    'fill-rule', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'points', 'transform'})
+_SVG_TAG = re.compile(r'<(/?)([A-Za-z][\w:-]*)((?:\s+[\w:-]+\s*=\s*"[^"]*")*)\s*(/?)>')
+_SVG_ATTRIBUTE = re.compile(r'([\w:-]+)\s*=\s*"([^"]*)"')
+_SVG_PLAIN_COLOUR = re.compile(r'(?:black|white|#[0-9A-Fa-f]{3}(?:[0-9A-Fa-f]{3})?|[a-z]+)$')
+_inline_svg_cache = {}
+
+
+def inline_svg(filename, css_class):
+    """The bundled SVG as inline markup drawn in the card's colour, or '' when it has to stay a mask."""
+    key = (filename, css_class)
+    if key not in _inline_svg_cache:
+        try:
+            with open(os.path.join(ICON_DIR, filename), encoding='utf-8') as source:
+                _inline_svg_cache[key] = _drawn_svg(source.read(), css_class)
+        except (OSError, ValueError):
+            _inline_svg_cache[key] = ''
+    return _inline_svg_cache[key]
+
+
+def uploaded_inline_svg(uri, css_class):
+    """An uploaded SVG (a data URI) drawn inline like the bundled art, or '' (it stays a mask)."""
+    if uri not in _inline_svg_cache:
+        drawn = ''
+        prefix = 'data:image/svg+xml;base64,'
+        if isinstance(uri, str) and uri.startswith(prefix):
+            try:
+                drawn = _drawn_svg(base64.b64decode(uri[len(prefix):], validate=True).decode('utf-8'), '__CLASS__')
+            except (ValueError, UnicodeDecodeError):
+                drawn = ''
+        _inline_svg_cache[uri] = drawn
+    return _inline_svg_cache[uri].replace('__CLASS__', css_class, 1)
+
+
+def _drawn_svg(text, css_class):
+    text = re.sub(r'<\?xml.*?\?>|<!--.*?-->', '', text, flags=re.S).strip()
+    out, position, depth, root = [], 0, 0, None
+    for tag in _SVG_TAG.finditer(text):
+        if text[position:tag.start()].strip():
+            return ''                                   # text content: not plain shapes
+        position = tag.end()
+        closing, name, attributes, empty = tag.group(1), tag.group(2).lower(), tag.group(3), tag.group(4)
+        if name not in INLINE_SVG_TAGS or (root is None and name != 'svg') or (root is not None and depth == 0):
+            return ''
+        if closing:
+            depth -= 1; out.append(f'</{name}>'); continue
+        values = {}
+        for attribute, value in _SVG_ATTRIBUTE.findall(attributes):
+            attribute = attribute.lower()
+            if attribute not in INLINE_SVG_ATTRIBUTES or '&' in value or '<' in value:
+                return ''
+            if attribute in ('fill', 'stroke'):
+                if value.strip().lower() not in ('none', 'currentcolor'):
+                    if not _SVG_PLAIN_COLOUR.match(value.strip().lower()):
+                        return ''                       # gradients, rgba(), url(...): not one plain colour
+                    value = 'currentColor'
+            values[attribute] = value
+        if root is None:
+            root = values
+            box = values.get('viewbox')
+            width, height = values.pop('width', None), values.pop('height', None)
+            try:
+                if box is None:
+                    box = f'0 0 {float(width):g} {float(height):g}'
+                numbers = [float(number) for number in box.replace(',', ' ').split()]
+                if len(numbers) != 4 or numbers[2] <= 0 or numbers[3] <= 0:
+                    return ''
+                if width and height and abs(numbers[2] / numbers[3] - float(width) / float(height)) > 1e-9:
+                    return ''                           # drawn and masked art would be sized differently
+            except (TypeError, ValueError):
+                return ''
+            values['viewbox'] = box
+            values.setdefault('fill', 'currentColor')   # SVG fills in black unless told otherwise
+            values.pop('xmlns', None)
+            values = {'class': css_class, 'aria-hidden': 'true', 'width': '100%', 'height': '100%',
+                      'viewBox': values.pop('viewbox'), **values}
+        rendered = ''.join(f' {attribute}="{value}"' for attribute, value in values.items())
+        out.append(f'<{name}{rendered}{" /" if empty else ""}>')
+        if not empty:
+            depth += 1
+    if text[position:].strip() or depth != 0 or root is None:
+        return ''
+    return ''.join(out)
+
+
 def get_dataset_items(filename):
     filename = resolve_dataset_path(filename)
     if not os.path.exists(filename): return []
@@ -926,6 +1020,10 @@ def generate_html(payload, output_html_path=None, document_only=False):
             .col-2 {{ width: 16.666% !important; }}
             
             .header-divider {{ display: block; width: min(2in, 100%); max-width: 2in !important; height: 10px !important; flex-shrink: 0; margin: 6px auto; background-color: var(--primary); mask-image: var(--divider-uri); -webkit-mask-image: var(--divider-uri); mask-size: 100% 100%; -webkit-mask-size: 100% 100%; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; mask-position: center; -webkit-mask-position: center; }}
+            .icon.drawn, .header-divider.drawn {{ background-color: transparent; mask-image: none; -webkit-mask-image: none; }}
+            .icon.drawn > svg, .header-divider.drawn > svg {{ display: block; width: 100%; height: 100%; color: var(--primary); }}
+            .card.drawn-watermark::after {{ content: none; }}
+            .card > svg.watermark {{ position: absolute; top: 50%; left: 50%; width: 75%; height: 75%; transform: translate(-50%, -50%); color: var(--primary); z-index: 0; opacity: 0.25; pointer-events: none; }}
             .card-footer {{ display: flex; flex-direction: column; margin-top: auto; padding-top: 6px; color: var(--primary); font-size: 8px; font-weight: bold; z-index: 1; border-top: 1px solid transparent; }}
         </style>
     </head><body>"""]
@@ -960,24 +1058,34 @@ def generate_html(payload, output_html_path=None, document_only=False):
                 footer_html += f'<div style="display: flex; justify-content: space-between; width: 100%;"><span>{cost_str}</span><span>{weight_str}</span></div>'
             
             icon_name = resolve_card_icon_name(item, item.get('_origin_file', 'items.json'))
-            iur = load_svg_as_data_uri(f"{icon_name}.svg")
+            icon_svg = inline_svg(f"{icon_name}.svg", 'icon-art')
+            iur = "" if icon_svg else load_svg_as_data_uri(f"{icon_name}.svg")
             if not iur: iur = ""
                 
             div_name = resolve_divider_name(item, item.get('_origin_file', 'items.json'))
-            div_uri = load_svg_as_data_uri(f"{div_name}.svg")
+            div_svg = inline_svg(f"{div_name}.svg", 'divider-art')
+            div_uri = "" if div_svg else load_svg_as_data_uri(f"{div_name}.svg")
             if not div_uri: div_uri = ""
                 
             # Override watermark (Priority: 1. Uploaded, 2. Selected from UI Dropdown, 3. Dynamic Icons.py)
             wur = custom_assets.get('watermark')
-            if not wur:
+            watermark_svg = uploaded_inline_svg(wur, 'watermark') if wur else ""
+            if watermark_svg: wur = ""
+            elif not wur:
                 sel_wm = selected_assets.get('watermark')
                 if sel_wm and sel_wm != 'Default':
                     wur = load_svg_as_data_uri(sel_wm)
+                    watermark_file = sel_wm if wur else None
+                else:
+                    watermark_file = None
                     
                 if not wur:
                     watermark_name = resolve_watermark_name(item, item.get('_origin_file', 'items.json'))
                     wur = load_svg_as_data_uri(f"{watermark_name}.svg")
+                    watermark_file = f"{watermark_name}.svg" if wur else None
                     if not wur: wur = ""
+                watermark_svg = inline_svg(watermark_file, 'watermark') if watermark_file else ""
+                if watermark_svg: wur = ""
                 
             # Override background (Priority: 1. Uploaded, 2. Selected from UI Dropdown, 3. Dynamic Icons.py)
             bg_uri = custom_assets.get('background')
@@ -1004,9 +1112,9 @@ def generate_html(payload, output_html_path=None, document_only=False):
             
             html_content.append(f"""
             <div class="card-slot">
-                <div class="card {oc}" style="--primary: {pc}; --bg: {bc}; --icon-uri: url('{iur}'); --watermark-uri: url('{wur}'); --bg-uri: url('{bg_uri}'); --divider-uri: url('{div_uri}');">
+                <div class="card {oc}{' drawn-watermark' if watermark_svg else ''}" style="--primary: {pc}; --bg: {bc}; --icon-uri: url('{iur}'); --watermark-uri: url('{wur}'); --bg-uri: url('{bg_uri}'); --divider-uri: url('{div_uri}');">
                     <div class="header">
-                        <div class="icon"></div>
+                        <div class="icon{' drawn' if icon_svg else ''}">{icon_svg}</div>
                         <div class="title-box">
                             <h1 class="title" style="display: flex; justify-content: space-between; width: 100%;">
                                 <span>{item.get('name', 'UNKNOWN')}</span>
@@ -1015,13 +1123,13 @@ def generate_html(payload, output_html_path=None, document_only=False):
                             <div class="meta"><span>{meta_left}</span><span style="font-style: italic;">{src_str}</span></div>
                         </div>
                     </div>
-                    <div class="header-divider"></div>
+                    <div class="header-divider{' drawn' if div_svg else ''}">{div_svg}</div>
                     <div class="content-wrapper">
                         {content_html}
                     </div>
                     <div class="card-footer">
                         {footer_html}
-                    </div>
+                    </div>{watermark_svg}
                 </div>
             </div>""")
         html_content.append('</div>')
