@@ -50,5 +50,19 @@ class SharedArtTest(unittest.TestCase):
                 browser.close()
 
 
+class ExportFitsOnceTest(unittest.TestCase):
+    def test_the_export_page_does_not_fit_its_cards_on_load(self):
+        # The exporter fits every sheet itself (FIT_CARDS); the deck's own fit on load would be done twice.
+        import card_engine
+        from pdf_export import _without_fit_on_load
+        catalog = json.loads((ROOT / 'datasets.json').read_text(encoding='utf-8'))
+        part = {'datasets': [{'name': 'Feats', 'file': catalog['Feats']['file'], 'filters': {}}], 'customAssets': {}, 'selectedAssets': {}}
+        document = card_engine.generate_html(part, document_only=True)['document']
+        self.assertEqual(document.count('window.onload = async function()'), 1)
+        quiet = _without_fit_on_load(document)
+        self.assertNotIn('window.onload', quiet)
+        self.assertEqual(quiet.count('window.fitCards = async function()'), 1)
+
+
 if __name__ == '__main__':
     unittest.main()
