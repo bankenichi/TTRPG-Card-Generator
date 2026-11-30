@@ -118,10 +118,16 @@ DECODE_MASKS = r"""async () => {
 
 # Every font face is loaded before anything is measured: the fit script gives
 # each element the face made for its size (render_assets.font_css), and a face
-# that is still loading would be measured as some other font.
+# that is still loading would be measured as some other font. Once every face is
+# loaded (the Android exporter keeps its page from one print call to the next)
+# there is nothing to wait for, and waiting would cost a layout: document.fonts.ready
+# lays the sheets just swapped in out at their default sizes, which the fit then
+# changes at once (15% of a desktop fit).
 FIT_CARDS = """async()=>{
-    await Promise.all([...document.fonts].map(face=>face.load()));
-    await document.fonts.ready;
+    if(![...document.fonts].every(face=>face.status==='loaded')){
+        await Promise.all([...document.fonts].map(face=>face.load()));
+        await document.fonts.ready;
+    }
     if(window.fitCards)await window.fitCards();
     else if(typeof window.onload==='function')await window.onload();
     window.cardLayoutReady=true;
