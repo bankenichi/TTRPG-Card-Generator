@@ -1,4 +1,5 @@
 """Exercise selection contracts and the bounded viewer in an actual JS engine."""
+import base64
 import json
 from pathlib import Path
 import tempfile
@@ -102,6 +103,18 @@ class WorkbenchTest(unittest.TestCase):
         self.page.wait_for_function('!!WorkbenchTools.buildPayload().customAssets.background')
         self.assertTrue(self.payload()['customAssets']['background'].startswith('data:image/svg+xml;base64,'))
         self.assertEqual(self.page.evaluate("WorkbenchTools.buildPayload('Backs').customAssets"), {})
+        # A back's background and emblem are chosen apart; the emblem may be none, and uploads may be PNG.
+        self.assertEqual(self.page.evaluate("WorkbenchTools.buildPayload('Backs').selectedAssets"),
+                         {'cardBack': 'card-back.svg', 'emblem': 'watermark-emblem.svg'})
+        self.page.locator('#asset-emblem').select_option('None')
+        self.assertEqual(self.page.evaluate("WorkbenchTools.buildPayload('Backs').selectedAssets.emblem"), 'None')
+        self.page.locator('#upload-emblem').set_input_files({'name': 'emblem.png', 'mimeType': 'image/png',
+            'buffer': base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')})
+        self.page.wait_for_function("!!WorkbenchTools.buildPayload('Backs').customAssets.emblem")
+        self.assertTrue(self.page.evaluate("WorkbenchTools.buildPayload('Backs').customAssets.emblem").startswith('data:image/png;base64,iVBORw0KGgo'))
+        self.page.locator('#upload-cardBack').set_input_files({'name': 'back.gif', 'mimeType': 'image/gif', 'buffer': b'GIF89a'})
+        self.page.wait_for_function("document.getElementById('status').classList.contains('error')")
+        self.assertEqual(self.page.locator('#status').inner_text(), 'Choose an SVG or PNG file for custom artwork.')
         self.page.get_by_role('button', name='Reset deck', exact=True).click()
         self.assertEqual(self.payload()['datasets'], [])
         self.assertTrue(self.page.locator('#generateBtn').is_disabled())

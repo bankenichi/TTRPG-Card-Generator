@@ -128,14 +128,14 @@ def validate_payload(payload):
 
 
 def validate_assets(payload):
-    """Assets are bundled icon names or base64 SVG uploads, never paths or markup."""
+    """Assets are bundled icon names (or no back emblem) or base64 SVG/PNG uploads, never paths or markup."""
     selected = payload.get('selectedAssets') or {}
     custom = payload.get('customAssets') or {}
     if not isinstance(selected, dict) or not isinstance(custom, dict):
         raise ValueError('Invalid deck appearance settings')
     bundled = {f for f in (os.listdir(ICON_DIR) if os.path.isdir(ICON_DIR) else []) if f.lower().endswith('.svg')}
     for key, name in selected.items():
-        if name not in (None, '', 'Default') and name not in bundled:
+        if name not in (None, '', 'Default') and name not in bundled and not (key == 'emblem' and name == 'None'):
             raise ValueError(f'Unknown {key} image')
     validate_custom_assets({key: uri for key, uri in custom.items() if uri})
 

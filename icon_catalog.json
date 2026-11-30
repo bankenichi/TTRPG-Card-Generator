@@ -1,185 +1,170 @@
 {
   "action-triangle-glyph": {
-    "motif": "Three-point action sigil",
+    "motif": "Nested triangles around a point, in a three-pointed ring",
     "viewBox": "0 0 80 80"
   },
   "items": {
-    "motif": "Arched treasure chest",
+    "motif": "Round-bottomed flask, in a hexagon",
     "viewBox": "0 0 80 80"
   },
   "spells": {
-    "motif": "Open spellbook and star",
+    "motif": "Open book under a four-pointed star, in an octagon",
     "viewBox": "0 0 80 80"
   },
   "bestiary": {
-    "motif": "Original design retained",
-    "viewBox": "0 0 80 80",
-    "status": "original"
+    "motif": "Horned head over an inverted pentagram, in a hexagon",
+    "viewBox": "0 0 80 80"
   },
   "optionalfeatures": {
-    "motif": "Faceted star with plus",
+    "motif": "Four-pointed star with a cross, in a bracketed diamond",
     "viewBox": "0 0 80 80"
   },
   "conditions-diseases": {
-    "motif": "Drop with disruption mark",
+    "motif": "Drop with a fracture line, in a bracketed diamond",
     "viewBox": "0 0 80 80"
   },
   "backgrounds": {
-    "motif": "Rolled parchment and quill",
+    "motif": "Scroll between two rollers, in a bracketed square",
     "viewBox": "0 0 80 80"
   },
   "bastions": {
-    "motif": "Three-tower stronghold",
+    "motif": "Crenellated keep with a gate, in a pentagon",
     "viewBox": "0 0 80 80"
   },
   "artificer": {
-    "motif": "Gear and central tool",
+    "motif": "Eight-toothed gear, in an octagon",
     "viewBox": "0 0 80 80"
   },
   "barbarian": {
-    "motif": "Original design retained",
-    "viewBox": "0 0 80 80",
-    "status": "original"
+    "motif": "Double axe with a wrapped haft, in a hexagon",
+    "viewBox": "0 0 80 80"
   },
   "bard": {
-    "motif": "Original design retained",
-    "viewBox": "0 0 80 80",
-    "status": "original"
+    "motif": "Lyre, in a beaded ring",
+    "viewBox": "0 0 80 80"
   },
   "cleric": {
-    "motif": "Radiant holy symbol",
+    "motif": "Cross in a rayed circle, in a compass ring",
     "viewBox": "0 0 80 80"
   },
   "druid": {
-    "motif": "Original design retained",
-    "viewBox": "0 0 80 80",
-    "status": "original"
+    "motif": "Veined leaf, in a hexagon",
+    "viewBox": "0 0 80 80"
   },
   "fighter": {
-    "motif": "Upright sword without flanking arcs",
-    "viewBox": "0 0 80 80",
-    "status": "approved"
+    "motif": "Upright sword, in a bracketed square",
+    "viewBox": "0 0 80 80"
   },
   "monk": {
-    "motif": "Lotus in a meditation circle",
+    "motif": "Yin-yang, in a compass ring",
     "viewBox": "0 0 80 80"
   },
   "paladin": {
-    "motif": "Protective shield with a radiant diamond",
-    "viewBox": "0 0 80 80",
-    "status": "approved"
+    "motif": "Shield with a diamond, in an inverted pentagon",
+    "viewBox": "0 0 80 80"
   },
   "ranger": {
-    "motif": "Strung bow and arrow",
+    "motif": "Drawn bow and arrow, in a compass ring",
     "viewBox": "0 0 80 80"
   },
   "rogue": {
-    "motif": "Original design retained",
-    "viewBox": "0 0 80 80",
-    "status": "original"
+    "motif": "Dagger, in a hexagon",
+    "viewBox": "0 0 80 80"
   },
   "sorcerer": {
-    "motif": "Flame around an innate spark",
+    "motif": "Crowned flame with a spark, in a pentagon",
     "viewBox": "0 0 80 80"
   },
   "warlock": {
-    "motif": "Original design retained",
-    "viewBox": "0 0 80 80",
-    "status": "original"
+    "motif": "Eye with a hanging sigil, in a hexagram",
+    "viewBox": "0 0 80 80"
   },
   "wizard": {
-    "motif": "Open book and orb staff",
-    "viewBox": "0 0 80 80",
-    "status": "approved"
+    "motif": "Pointed hat with a star, in an octagon",
+    "viewBox": "0 0 80 80"
   },
   "arcane-shot": {
-    "motif": "Arrow crossing a magical ring",
+    "motif": "Arrow through a ring, in a compass ring",
     "viewBox": "0 0 80 80"
   },
   "decks": {
-    "motif": "Fanned playing cards",
+    "motif": "Three stacked cards, in a bracketed square",
     "viewBox": "0 0 80 80"
   },
   "deities": {
-    "motif": "Sun above a shrine",
+    "motif": "Sun above a temple, in a pentagon",
     "viewBox": "0 0 80 80"
   },
   "eldritch-invocation": {
-    "motif": "Uncanny eye and hanging sigil",
+    "motif": "Slit-pupil eye, in an inverted hexagram",
     "viewBox": "0 0 80 80"
   },
   "elemental-discipline": {
-    "motif": "Four elemental currents",
+    "motif": "The four element solids around a circle, in a compass ring",
     "viewBox": "0 0 80 80"
   },
   "feats": {
-    "motif": "Original design retained",
-    "viewBox": "0 0 80 80",
-    "status": "original"
+    "motif": "Eight-pointed star, in a ring of dots",
+    "viewBox": "0 0 80 80"
   },
   "languages": {
-    "motif": "Overlapping speech and letter",
+    "motif": "Two speech bubbles, in a hexagon",
     "viewBox": "0 0 80 80"
   },
   "maneuvers": {
-    "motif": "Shield with two directional arrows",
+    "motif": "Crossed arrows, in a bracketed square",
     "viewBox": "0 0 80 80"
   },
   "metamagic": {
-    "motif": "Twisting streams around a star",
+    "motif": "Two turning arcs around a star, in an octagon",
     "viewBox": "0 0 80 80"
   },
   "psionics": {
-    "motif": "Original design retained",
-    "viewBox": "0 0 80 80",
-    "status": "original"
+    "motif": "A point radiating rings, in a beaded ring",
+    "viewBox": "0 0 80 80"
   },
   "races": {
-    "motif": "Original design retained",
-    "viewBox": "0 0 80 80",
-    "status": "original"
+    "motif": "Three interlocked rings, in a three-pointed ring",
+    "viewBox": "0 0 80 80"
   },
   "renown-perk": {
-    "motif": "Ribbon and medal",
+    "motif": "Medal on ribbons, in an inverted pentagon",
     "viewBox": "0 0 80 80"
   },
   "rune-knight-rune": {
-    "motif": "Runestone with angular rune",
+    "motif": "Bindrune on one stave, in an octagon",
     "viewBox": "0 0 80 80"
   },
   "skills": {
-    "motif": "Original design retained",
-    "viewBox": "0 0 80 80",
-    "status": "original"
+    "motif": "Drafting compasses, in a compass ring",
+    "viewBox": "0 0 80 80"
   },
   "supernatural-gifts": {
-    "motif": "Open palm carrying a spark",
+    "motif": "Star above a bowl, in a pentagon",
     "viewBox": "0 0 80 80"
   },
   "vehicles": {
-    "motif": "Ship with sail and waves",
+    "motif": "Two-masted boat over waves, in a hexagon",
     "viewBox": "0 0 80 80"
   },
   "psion": {
-    "motif": "Thought crystal and expanding arcs",
+    "motif": "Crystal between waves, in a hexagon",
     "viewBox": "0 0 80 80"
   },
   "mystic": {
-    "motif": "Lotus and inner star",
+    "motif": "Seed of life, in a hexagon",
     "viewBox": "0 0 80 80"
   },
   "sidekick": {
-    "motif": "Companion lantern and paired trail marks",
-    "viewBox": "0 0 80 80",
-    "status": "approved"
+    "motif": "Lantern with a flame, in an inverted pentagon",
+    "viewBox": "0 0 80 80"
   },
   "vehicle-upgrades": {
-    "motif": "Ship wheel and fastener",
+    "motif": "Ship wheel, in an octagon",
     "viewBox": "0 0 80 80"
   },
   "classes": {
-    "motif": "Original design retained",
-    "viewBox": "0 0 80 80",
-    "status": "original"
+    "motif": "Six paths from a centre, in a six-pointed ring",
+    "viewBox": "0 0 80 80"
   }
 }

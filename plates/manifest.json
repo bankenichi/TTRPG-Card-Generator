@@ -4,121 +4,85 @@
   "backgrounds": [
     {
       "svg": "card-back-2.svg",
-      "svg_sha256": "3cb78cb159743c05dc8edef92d5986aea75f81911dc80bd9e7cc32c1c549240e",
-      "matte": "#dfc882",
+      "svg_sha256": "6825a5d08181915af7dbbaf50bb5f3939719e13486e650cb5cd8bae61c6292c0",
+      "matte": "#d4c28e",
       "radius": null,
       "plates": {
-        "240x336": {
-          "file": "card-back-2-240x336.jpg",
-          "sha256": "590b31045ac9fa6f31ff748312c0e59a81bbb52a52048536fe27d21966841f33"
+        "234x330": {
+          "file": "card-back-2-234x330.jpg",
+          "sha256": "b64c29664b48933449fe3d6643754d2bebb69322a9026677f4817f0d71d75ba4"
         }
       }
     },
     {
       "svg": "card-back-3.svg",
-      "svg_sha256": "e776599652913a401198751378c982a34b3ea044f102a8f46c8cf4748c521281",
-      "matte": "#dfc882",
-      "radius": null,
-      "plates": {
-        "240x336": {
-          "file": "card-back-3-240x336.jpg",
-          "sha256": "7d1542a04b02d1b1f320e335999240a9fb96075144906cc3ad6d826f2ea9e148"
-        }
-      }
-    },
-    {
-      "svg": "card-back-4.svg",
-      "svg_sha256": "107f12736a65fe94488216b8f49d3398fa92cea10e4baedecdb68334d6d79192",
+      "svg_sha256": "87b8ea4bfaeb973cd90cacad6a82269baba5116cac0504e466711b031e4224a6",
       "matte": "#e8c060",
       "radius": null,
       "plates": {
-        "240x336": {
-          "file": "card-back-4-240x336.jpg",
-          "sha256": "1211647f468bed310ebfc703d464495485dbc42e2a9cade3d118527eca3bb089"
-        }
-      }
-    },
-    {
-      "svg": "card-back-5.svg",
-      "svg_sha256": "3465489123d176a0e74c28b34d2e873db658e9d63718a7f22b70065b08c968de",
-      "matte": "#e8c060",
-      "radius": null,
-      "plates": {
-        "240x336": {
-          "file": "card-back-5-240x336.jpg",
-          "sha256": "46ddcfdab09b1f76fa0b1d1fee505ef161ac2472cf72a03e56017f20a6bf960c"
-        }
-      }
-    },
-    {
-      "svg": "card-back-6.svg",
-      "svg_sha256": "b34601182f81e3be46181a70134d087a33d4b663ad36d368a9826a2b1ea0a74f",
-      "matte": "#e8c060",
-      "radius": null,
-      "plates": {
-        "240x336": {
-          "file": "card-back-6-240x336.jpg",
-          "sha256": "35ef60928e5ab97afa0c0422b033a2675bf8f6ef5899513e62460f8bb86fa827"
+        "234x330": {
+          "file": "card-back-3-234x330.jpg",
+          "sha256": "b3e71856154b330e435ec3a2092032868c717dff3431296ddb880d25bab5577f"
         }
       }
     },
     {
       "svg": "card-back.svg",
-      "svg_sha256": "0cc703d8166387e40388f7fa75fad4f0e3554386ff3c32253123944e103da9aa",
+      "svg_sha256": "eb1d2c32b570dcc7ef79637fc237d54da2723414093d17a3160258e55d9399e7",
       "matte": "#dfc882",
       "radius": null,
       "plates": {
-        "240x336": {
-          "file": "card-back-240x336.jpg",
-          "sha256": "f8db3a00128a5650515ec89aad4ec39ac12c09e0d9561ff7cb6df30a94b1e638"
+        "234x330": {
+          "file": "card-back-234x330.jpg",
+          "sha256": "39666b95f9262cec34be7af54a13e1a76b1c836ac941540fa4958349d36c832e"
         }
       }
     },
     {
       "svg": "parchment-background-2.svg",
-      "svg_sha256": "af8d92f93eff70338d52921ce4394ecce4bb4051f84c6be6f700d06be57f9b70",
+      "svg_sha256": "d14133b987a12f415109203c1f5f4ed743b1ffe091cbc29b275340983dd76fc7",
       "matte": "#d4c28e",
       "radius": null,
       "plates": {
         "234x330": {
           "file": "parchment-background-2-234x330.jpg",
-          "sha256": "69b7d2f498c5a58310b1c73a96296b7109e79e3bf143d0bd6f7d79f3db84a918"
+          "sha256": "ec94d7d916f8af68870946d861a09a21c4dfb3029248a7df30023c5efd8be0a0"
         },
         "330x234": {
           "file": "parchment-background-2-330x234.jpg",
-          "sha256": "f4a88ae3106cec3056ba5f2e9a8bf9fe7548149d5e76138640e04ca696178445"
+          "sha256": "d0ba258a00a615c3d122d2fbf9cf525e7e2fa433066619dc2bc665ab006d46a0"
         }
       }
     },
     {
       "svg": "parchment-background-3.svg",
-      "svg_sha256": "ed5cdc1c2fef15009446de47619f4837efe4e7a9f0fd3cb54a4b221f36a3e578",
+      "svg_sha256": "48706aefc06ea2333eedf35137e185f58caa50955c8e08104101897940192267",
       "matte": "#e8c060",
       "radius": null,
       "plates": {
         "234x330": {
           "file": "parchment-background-3-234x330.jpg",
-          "sha256": "5f799c085dd0290c9dfae9bc637d0163ac50a3b6e1c50e8dc1231c83100cc715"
+          "sha256": "7c86ec09feb8c268c60ca9466899503b47d0f1cdde00e3f2faec89414f33f26d"
         },
         "330x234": {
           "file": "parchment-background-3-330x234.jpg",
-          "sha256": "85389a3404ec5663cbe86efc1e30cf73f35cd0220edc176e6f7a5399984d4313"
+          "sha256": "edffbe9216a9d728ddcca29a1c2e45100b4600bc12c14f02f8676d53710f619d"
         }
       }
     },
     {
       "svg": "parchment-background.svg",
-      "svg_sha256": "cd4c0fb9bb058d5445ecb8919e5b8ae5512e8d4bf10610f8532d1c383333796c",
+      "svg_sha256": "dab7dd4b568716572484e16324422b367f6a1635dab528292c8afd4c2cf15191",
       "matte": "#dfc882",
       "radius": null,
       "plates": {
         "234x330": {
           "file": "parchment-background-234x330.jpg",
-          "sha256": "a4a0394cbb311c6754165e96e34b4ca86827e21c9a1ce8191c0e31274a4ccc3b"
+          "sha256": "23859850c7acdfec071a7e42d4b31ac7c6d125a4bdbd8876d9d194ea93e1fa31"
         },
         "330x234": {
           "file": "parchment-background-330x234.jpg",
-          "sha256": "12eaaf9336ccc131c2089b9ab6a6ef34cfee0bdf4726e66ee461634afa908ed1"
+          "sha256": "57d794f8685427dc1db3a3b66ff371202e62f8752cfc8d811de0cf9021dbe00b"
         }
       }
     }

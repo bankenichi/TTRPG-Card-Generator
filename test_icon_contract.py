@@ -1,11 +1,13 @@
-"""The approved icon refresh must not change resolver rules or card geometry."""
+"""The geometric artwork set must keep resolver rules, card geometry and the sizes the layout relies on."""
 import ast
 import json
 from pathlib import Path
 import subprocess
+import sys
 import unittest
 import xml.etree.ElementTree as ET
 
+import card_engine
 import icons
 
 ROOT = Path(__file__).resolve().parent
@@ -39,20 +41,43 @@ class IconContractTest(unittest.TestCase):
         new_resolver = next(node for node in current.body if isinstance(node, ast.FunctionDef) and node.name=='resolve_card_icon_name')
         self.assertEqual(ast.dump(old_resolver), ast.dump(new_resolver))
 
-    def test_classes_only_changes_stroke_weights(self):
-        old = ET.fromstring(subprocess.check_output(['git', 'show', 'HEAD:icons/classes.svg'], cwd=ROOT))
-        new = ET.fromstring((ROOT / 'icons/classes.svg').read_text())
-        def shape(root):
-            return [(node.tag, {k:v for k,v in node.attrib.items() if k!='stroke-width'}) for node in root.iter()]
-        self.assertEqual(shape(old), shape(new))
-
-    def test_user_retained_originals_are_exact_original_svg_documents(self):
-        originals = ('barbarian','bard','bestiary','classes','druid','feats',
-                     'psionics','races','rogue','skills','warlock')
-        for name in originals:
+    def test_type_icons_are_drawn_in_one_ink(self):
+        # The geometric set (2026-11-30): every type icon is one ink, so a card's colour replaces it whole.
+        for name in json.loads((ROOT / 'icon_catalog.json').read_text()):
             with self.subTest(icon=name):
-                original = subprocess.check_output(['git','show','HEAD:icons/'+name+'.svg'], cwd=ROOT)
-                self.assertEqual((ROOT/'icons'/(name+'.svg')).read_bytes(), original)
+                svg = ET.fromstring((ROOT / 'icons' / (name + '.svg')).read_text())
+                colours = {node.attrib[key] for node in svg.iter() for key in ('fill', 'stroke') if key in node.attrib}
+                self.assertLessEqual(colours, {'none', '#5a4a2f'})
+
+    def test_divider_keeps_its_exact_size(self):
+        # The fit script sizes the header around the divider: its box must not change with its drawing.
+        svg = ET.fromstring((ROOT / 'icons' / 'ornamental-divider.svg').read_text())
+        self.assertEqual((svg.attrib['viewBox'], svg.attrib['width'], svg.attrib['height']), ('0 0 200 10', '200', '10'))
+        self.assertTrue(card_engine.inline_svg('ornamental-divider.svg', 'divider-art'))
+
+    def test_emblems_are_drawn_inline_at_their_size(self):
+        # Each watermark emblem is also a card back's emblem; both are drawn inline in the card's own colours.
+        for path in sorted((ROOT / 'icons').glob('watermark-emblem*.svg')):
+            with self.subTest(emblem=path.name):
+                svg = ET.fromstring(path.read_text())
+                self.assertEqual((svg.attrib['viewBox'], svg.attrib['width'], svg.attrib['height']), ('0 0 120 120', '120', '120'))
+                self.assertTrue(card_engine.inline_svg(path.name, 'watermark'))
+
+    def test_backgrounds_and_backs_are_square_card_insides(self):
+        # Fronts and backs both fill a card's inside, which the card's rounded frame clips; the plate builder
+        # reads the plain base rectangle that comes first.
+        sys.path.insert(0, str(ROOT / 'tools'))
+        import build_background_plates
+        names = sorted(p.name for p in (ROOT / 'icons').glob('*.svg') if p.stem.startswith(('parchment-background', 'card-back')))
+        self.assertEqual(names, ['card-back-2.svg', 'card-back-3.svg', 'card-back.svg', 'parchment-background-2.svg',
+                                 'parchment-background-3.svg', 'parchment-background.svg'])
+        for name in names:
+            with self.subTest(artwork=name):
+                text = (ROOT / 'icons' / name).read_text()
+                svg = ET.fromstring(text)
+                self.assertEqual((svg.attrib['viewBox'], svg.attrib['width'], svg.attrib['height']), ('0 0 750 1050', '2.5in', '3.5in'))
+                self.assertIsNone(build_background_plates.shape(text)[1])
+                self.assertIn(name, card_engine.BACK_COLOURS if name.startswith('card-back') else [name])
 
     def test_new_coverage_and_existing_priority(self):
         for dtype, target in {'monster':'bestiary','card':'decks','diseases':'conditions-diseases',

@@ -146,9 +146,9 @@ class BackgroundPlateTest(unittest.TestCase):
         front, back = plates['parchment-background.svg'], plates['card-back.svg']
         self.assertEqual(front['uri'], load_svg_as_data_uri('parchment-background.svg', force_stretch=True))
         self.assertEqual(sorted(front['sizes']), ['234x330', '330x234'])    # inside a portrait and a landscape card
-        self.assertEqual(sorted(back['sizes']), ['240x336'])
+        self.assertEqual(sorted(back['sizes']), ['234x330'])     # a back is a portrait card's inside too
         self.assertTrue(all(value.startswith('data:image/jpeg;base64,/9j/') for value in front['sizes'].values()))
-        # The parchment is square: the card's rounded frame is its only clip, so no pale corner shows.
+        # The parchment and the backs are square: the card's rounded frame is their only clip, so no pale corner shows.
         self.assertIsNone(front['radius'])
         self.assertIsNone(back['radius'])
         document = "<div style=\"--bg-uri: url('%s')\"></div>" % front['uri']

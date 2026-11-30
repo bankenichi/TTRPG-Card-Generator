@@ -58,8 +58,9 @@ CAPTURE_LAYOUT = r"""includeCharacters => [...document.querySelectorAll('.page')
 
 
 CHECK_OVERFLOW = """() => [...document.querySelectorAll('.card')].flatMap(card=>{
-  const old=card.style.transform;card.style.transform='none';
   const wrapper=card.querySelector('.content-wrapper'),inner=card.querySelector('.content-inner');
+  if(!wrapper||!inner)return [];  // a card back: artwork only, nothing to overflow
+  const old=card.style.transform;card.style.transform='none';
   // Element boxes are measured in zoomed pixels when the sheet is laid out
   // zoomed (the PDF exporter does this); the allowance is 1.5 sheet pixels.
   const slack=1.5*(parseFloat(getComputedStyle(document.documentElement).zoom)||1);

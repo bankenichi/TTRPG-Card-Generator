@@ -145,5 +145,8 @@ def resolve_background_name(item, dataset_filename):
 def resolve_card_back_name(payload=None):
     return 'card-back'
 
+def resolve_back_emblem_name(payload=None):
+    return 'watermark-emblem'
+
 def resolve_divider_name(item, dataset_filename):
     return 'ornamental-divider'

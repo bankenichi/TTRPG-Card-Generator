@@ -33,8 +33,9 @@ ROOT = Path(__file__).resolve().parent.parent
 PLATES = ROOT / 'plates'
 SCALE = 300 / 96
 QUALITY = 0.95
-# CSS pixel sizes the artwork is shown at: a card's inside (portrait, landscape) and a card back.
-FRONT_SIZES, BACK_SIZES = ((234, 330), (330, 234)), ((240, 336),)
+# CSS pixel sizes the artwork is shown at: a card's inside (portrait, landscape), and a card back's inside
+# (a back is a portrait card whose emblem is drawn over its background, as a front's watermark is).
+FRONT_SIZES, BACK_SIZES = ((234, 330), (330, 234)), ((234, 330),)
 
 RENDER = """async ([uri, width, height, matte, quality]) => {
   const image = new Image(); image.src = uri; await image.decode();
@@ -76,7 +77,7 @@ def expected():
     for path, sizes in bundled():
         matte, radius = shape(path.read_text(encoding='utf-8'))
         entries.append({'svg': path.name, 'svg_sha256': hashlib.sha256(path.read_bytes()).hexdigest(), 'matte': matte,
-                        'radius': radius if sizes is FRONT_SIZES else None, 'sizes': sizes,
+                        'radius': radius, 'sizes': sizes,
                         'uri': load_svg_as_data_uri(path.name, force_stretch=True)})
     return entries
 
