@@ -101,10 +101,20 @@ WIDTH_MODEL = 'widest'  # 'widest', 'linear' or 'hinted'
 _hinted_words = {}
 # Font units of every piece of text measured so far, one table per face: the same words recur all through a library.
 _piece_units = ({}, {}, {})
-# word_widths of markup at a size, kept: table cells and card frames repeat the same text on item after item.
+# word_widths of short markup at a size, kept: table cells and card frames repeat the same text on item after item.
+# (A paragraph keeps its own widths while it is planned: kept for good, a library's would fill a phone's memory.)
 _width_memo = {}
+SHORT_MARKUP = 120
 # TextBlock line counts by (parts, bold, size, width left): paragraphs recur too.
 _lines_memo = {}
+
+
+def clear_caches():
+    """Forget what was measured (the engine calls this after each category: a phone has little memory to spare)."""
+    _width_memo.clear(); _lines_memo.clear(); _hinted_words.clear()
+    for table in _piece_units:
+        table.clear()
+    _measured_words.cache_clear()
 
 
 def measure_words(markup, bold=False, upper=False):
@@ -120,7 +130,7 @@ def measure_words(markup, bold=False, upper=False):
     return list(_measured_words(markup, bool(bold), bool(upper)))
 
 
-@lru_cache(maxsize=1 << 17)   # a full library has some 60,000 distinct texts, each measured at several sizes
+@lru_cache(maxsize=1 << 15)
 def _measured_words(markup, bold, upper):
     words = []
     state = {'bold': 1 if bold else 0, 'italic': 0, 'space': False}
@@ -206,11 +216,13 @@ def word_widths(words, size):
 
 
 def markup_widths(markup, size, bold=False, upper=False):
-    """word_widths(measure_words(markup, bold, upper), size) as a tuple, kept for the next time it is asked."""
+    """word_widths(measure_words(markup, bold, upper), size) as a tuple; short markup is kept for the next time."""
+    if len(markup) > SHORT_MARKUP:
+        return tuple(word_widths(_measured_words(markup, bool(bold), bool(upper)), size))
     key = (markup, size, bool(bold), bool(upper), WIDTH_MODEL)
     widths = _width_memo.get(key)
     if widths is None:
-        if len(_width_memo) >= 1 << 18:
+        if len(_width_memo) >= 1 << 16:
             _width_memo.clear()
         widths = _width_memo[key] = tuple(word_widths(_measured_words(markup, bool(bold), bool(upper)), size))
     return widths
@@ -286,14 +298,25 @@ class TextBlock:
                  heading=False, splittable=False, segments=False):
         self.entry = entry
         parts = _BLOCK_END.split(markup) if segments else [markup]
-        # The parts that hold words (segments), measured at each size as markup_widths keeps them.
-        self.parts = tuple(part for part in parts if _measured_words(part, bool(bold), False))
+        # The parts that hold words (segments), their words measured once; their widths are kept per size
+        # while this block lives (markup_widths keeps a short part's for every block).
+        measured = [(part, _measured_words(part, bool(bold), False)) for part in parts]
+        measured = [(part, words) for part, words in measured if words]
+        self.parts = tuple(part for part, _ in measured)
+        self._words = [words for _, words in measured]
         self.bold = bool(bold)
         self.segments = len(self.parts)
         self.empty = not self.parts
         self.indent, self.bullet, self.top, self.bottom = indent, bullet, top, bottom
         self.heading, self.splittable = heading, splittable
-        self._pieces = {}
+        self._pieces, self._widths = {}, {}
+
+    def widths(self, size):
+        widths = self._widths.get(size)
+        if widths is None:
+            widths = self._widths[size] = [markup_widths(part, size, self.bold) if len(part) <= SHORT_MARKUP
+                                           else word_widths(words, size) for part, words in zip(self.parts, self._words)]
+        return widths
 
     def lead(self, size):
         return self.top * size
@@ -311,9 +334,9 @@ class TextBlock:
         key = (self.parts, self.bold, size, limit, WIDTH_MODEL)
         count = _lines_memo.get(key)
         if count is None:
-            if len(_lines_memo) >= 1 << 18:
+            if len(_lines_memo) >= 1 << 17:
                 _lines_memo.clear()
-            count = _lines_memo[key] = max(sum(count_lines(markup_widths(part, size, self.bold), limit) for part in self.parts), 1)
+            count = _lines_memo[key] = max(sum(count_lines(segment, limit) for segment in self.widths(size)), 1)
         return count
 
     def pieces(self, width, size):
