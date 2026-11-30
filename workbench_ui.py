@@ -13,8 +13,20 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False).replace('<', '\\u003c').replace('\u2028', '\\u2028').replace('\u2029', '\\u2029')
 
 
+# The interface font is fetched as the page starts (not when the first text is laid out), and shell.css
+# holds text back until it is there (font-display: block): text no longer appears in a stand-in font and
+# then jumps when Open Sans arrives. Both files come from the app's own server, so the wait is short.
+_FONT_PRELOAD = ''.join(f'<link rel="preload" href="/fonts/OpenSans-normal-{weight}.ttf" as="font" type="font/ttf" crossorigin>'
+                        for weight in (400, 700))
+
+
+def _shell(text):
+    return (text.replace('__SHELL_CSS__', _read('shell.css'))
+            .replace('<meta charset="utf-8">', '<meta charset="utf-8">' + _FONT_PRELOAD, 1))
+
+
 def _render(template, config, script):
-    return (_read(template).replace('__SHELL_CSS__', _read('shell.css'))
+    return (_shell(_read(template))
             .replace('__BOOTSTRAP__', _json(config)).replace('__SCRIPT__', _read(script)))
 
 
@@ -34,11 +46,11 @@ def render_installer():
 
 
 def render_about():
-    return _read('about.html.template').replace('__SHELL_CSS__', _read('shell.css'))
+    return _shell(_read('about.html.template'))
 
 
 def render_privacy():
-    return _read('privacy.html.template').replace('__SHELL_CSS__', _read('shell.css'))
+    return _shell(_read('privacy.html.template'))
 
 
 def render_viewer(manifest):

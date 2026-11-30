@@ -470,13 +470,29 @@
                 if (!/Open Sans/.test(s.fontFamily)) out.unsupported.push('font ' + s.fontFamily);
                 const charBox = (i) => { range.setStart(node, i); range.setEnd(node, i + 1); const q = range.getClientRects()[0]; return q && local(q); };
                 // Where each line of the node starts: the first character not on the line before (a line may go on in the next column).
-                const starts = [0];
+                // Searched from a guess (the line before's length; for the second line, its share of the width), widening
+                // until the start is bracketed, then halving: about two character boxes a line instead of a search of the rest.
+                const starts = [0], widths = rects.reduce((sum, q) => sum + q[2], 0);
                 for (let line = 1; line < rects.length; line++) {
-                    const prev = rects[line - 1];
+                    const prev = rects[line - 1], low0 = starts[line - 1], n = data.length;
+                    if (low0 >= n) { starts.push(n); continue; }
                     const onPrev = (q) => q && Math.abs(q[1] - prev[1]) < 0.01 && q[0] >= prev[0] - 0.01 && q[0] < prev[0] + prev[2] + 0.01;
-                    let low = starts[line - 1], high = data.length;
-                    while (low < high) { const mid = (low + high) >> 1; if (!onPrev(charBox(mid))) high = mid; else low = mid + 1; }
-                    starts.push(low);
+                    const off = (i) => !onPrev(charBox(i));
+                    const span = line > 1 ? low0 - starts[line - 2] : Math.round(n * prev[2] / Math.max(widths, 1e-6));
+                    const guess = Math.min(Math.max(low0 + span, low0), n - 1);
+                    // The start is in (lo, hi]: lo is low0 - 1 or a character on the line before, hi is n or a character past it.
+                    let lo, hi;
+                    if (off(guess)) {
+                        hi = guess; let step = 1; lo = hi - step;
+                        while (lo >= low0 && off(lo)) { hi = lo; step *= 2; lo = hi - step; }
+                        if (lo < low0) lo = low0 - 1;
+                    } else {
+                        lo = guess; let step = 1; hi = lo + step;
+                        while (hi < n && !off(hi)) { lo = hi; step *= 2; hi = lo + step; }
+                        if (hi > n) hi = n;
+                    }
+                    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (off(mid)) hi = mid; else lo = mid; }
+                    starts.push(hi);
                 }
                 const [rgb] = color(s.color);
                 text.push(rgb + ' RG ' + rgb + ' rg');
