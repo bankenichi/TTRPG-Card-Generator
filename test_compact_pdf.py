@@ -89,15 +89,16 @@ class CompactPdfTest(unittest.TestCase):
             source.write_text(json.dumps({'item': [{'name': 'Focus', 'entries': ['Original rules.']}]}), encoding='utf-8')
             generate_html({'datasets': [{'file': str(source)}]}, str(document))
             html = document.read_text(encoding='utf-8')
+            # The export page fits each sheet once: the deck's fit, as window.fitCards (pdf_export._without_fit_on_load).
             html = html.replace('</body>', '''<script>
-                const originalFit=window.onload;let calls=0;
-                window.onload=()=>{originalFit();document.querySelector('.title > span').textContent='Fitted '+(++calls);};
+                const originalFit=window.fitCards;let calls=0;
+                window.fitCards=async()=>{await originalFit();document.querySelector('.title > span').textContent='Fitted '+(++calls);};
                 </script></body>''')
             document.write_text(html, encoding='utf-8')
             output = root/'deck.pdf'
             _render_batch({'document': str(document), 'pdf': str(output), 'first_sheet': 1})
             reader = PdfReader(output)
-            self.assertIn('FITTED 2', reader.pages[0].extract_text())
+            self.assertIn('FITTED 1', reader.pages[0].extract_text())
             fonts = reader.pages[0]['/Resources']['/Font'].values()
             self.assertTrue(any('OpenSans' in str(font.get_object().get('/BaseFont')) for font in fonts))
 

@@ -50,6 +50,33 @@ class SharedArtTest(unittest.TestCase):
                 browser.close()
 
 
+class SharedBackArtTest(unittest.TestCase):
+    def test_a_sheet_of_backs_loads_with_its_art(self):
+        # A sheet of card backs has no script of its own: it gets one that puts its art back.
+        import card_engine
+        from deck_output import write_batches
+        from playwright.sync_api import sync_playwright
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp, 'Custom_Deck_Backs.html')
+            card_engine.generate_backs_html({}, str(path))
+            original = path.read_text(encoding='utf-8')
+            manifest = write_batches(path)
+            sheet = Path(temp, manifest['files'][0])
+            self.assertLess(len(sheet.read_text(encoding='utf-8')), len(original) * 0.5)
+            snap = '() => [...document.querySelectorAll(".page")].map(p => p.outerHTML)'
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(channel='chromium', headless=True)
+                page = browser.new_context().new_page()
+                page.route('**/*', lambda route: route.continue_() if route.request.url.startswith('file:') else route.abort())
+                Path(temp, 'original.html').write_text(original, encoding='utf-8')
+                page.goto(Path(temp, 'original.html').as_uri(), wait_until='load')
+                expected = page.evaluate(snap)
+                page.goto(sheet.as_uri(), wait_until='load')
+                self.assertEqual(page.evaluate(snap), expected)
+                self.assertEqual(page.evaluate('document.querySelectorAll("template").length'), 0)
+                browser.close()
+
+
 class ExportFitsOnceTest(unittest.TestCase):
     def test_the_export_page_does_not_fit_its_cards_on_load(self):
         # The exporter fits every sheet itself (FIT_CARDS); the deck's own fit on load would be done twice.

@@ -87,8 +87,13 @@ def share_art(sheet):
 
 
 def with_art_script(tail):
-    """The deck's tail with ART_SCRIPT first in its script."""
-    return tail.replace('<script>', '<script>' + ART_SCRIPT, 1) if '<script>' in tail and ART_SCRIPT not in tail else tail
+    """The deck's tail with ART_SCRIPT first in its script, or in a script of its own (a sheet of card backs
+    has none)."""
+    if ART_SCRIPT in tail:
+        return tail
+    if '<script>' in tail:
+        return tail.replace('<script>', '<script>' + ART_SCRIPT, 1)
+    return '<script>' + ART_SCRIPT + '</script>' + tail
 
 
 def split_document(text):
