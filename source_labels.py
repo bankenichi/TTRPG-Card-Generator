@@ -84,13 +84,19 @@ class _SourceLabels(HTMLParser):
     def handle_startendtag(self,tag,attrs):self.emit(self.get_starttag_text())
 
 
+def label_sources(document,labels=None,data_root=None):
+    """(the deck with its source labels, {'changed_labels': ..., 'sources': ...})."""
+    parser=_SourceLabels(load_source_labels(data_root) if labels is None else labels)
+    parser.feed(document);parser.close()
+    if parser.capture:raise ValueError('Generated source metadata span is incomplete')
+    return ''.join(parser.output),{'changed_labels':parser.changed,'sources':parser.used}
+
+
 def apply_source_labels(path,labels=None,data_root=None):
-    path=Path(path);parser=_SourceLabels(load_source_labels(data_root) if labels is None else labels)
+    path=Path(path)
     # Line ends are kept as they are: decks are written with "\n" on every platform.
     with path.open(encoding='utf-8',newline='') as source:original=source.read()
-    parser.feed(original);parser.close()
-    if parser.capture:raise ValueError('Generated source metadata span is incomplete')
-    result=''.join(parser.output)
+    result,report=label_sources(original,labels,data_root)
     if result!=original:
         with path.open('w',encoding='utf-8',newline='') as output:output.write(result)
-    return {'changed_labels':parser.changed,'sources':parser.used}
+    return report

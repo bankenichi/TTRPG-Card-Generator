@@ -8,7 +8,6 @@ gives the same file on Windows and on Android.
 """
 import os
 import re
-import tempfile
 
 EMPTY_DECK = '<!DOCTYPE html><html><body><p>No cards.</p></body></html>'
 ASSET_RULE = re.compile(r'\.asset-[a-f0-9]+\{[^}]*\}')
@@ -44,47 +43,52 @@ def merge_documents(documents):
     return head + '\n' + '\n'.join(sheets) + '\n' + tail
 
 
-def generate_deck(payload, output_html_path, generate_html, work_dir, labels=None):
+def generate_deck(payload, output_html_path, generate_html, work_dir, labels=None, keep_document=False):
     """Write the deck for `payload`; returns card_count, item_count and type_counts.
 
     `generate_html` is card_engine.generate_html. `labels` are the installed library's source
     labels (source_labels.load_source_labels); None reads them from the default data folder.
+    With `keep_document` nothing is written: the deck comes back as result['document'] (the
+    controllers hand it straight to deck_output.write_batches). Each category is generated,
+    labelled, made inert and merged in memory; no part goes through storage.
     """
-    from safe_html import sanitize_deck_file
-    from source_labels import apply_source_labels
+    from safe_html import sanitize_deck
+    from source_labels import label_sources
 
-    def finish(path):
-        apply_source_labels(path, labels)
-        sanitize_deck_file(path)
+    def finished(document):
+        # Source labels come from the installed library; they are escaped as they are written and
+        # the one sanitizing pass that follows covers them as well. Parts are made inert before
+        # they are merged (the merge splits on <script>), so the merged deck is not sanitized again.
+        return sanitize_deck(label_sources(document, labels)[0])
+
+    def done(result, document):
+        if keep_document:
+            result['document'] = document
+        else:
+            write_text(output_html_path, document)
+        return result
 
     datasets = payload.get('datasets', []) or []
     if len(datasets) <= 1:
-        result = generate_html(payload, output_html_path=output_html_path)
-        if result.get('card_count', 0):
-            finish(output_html_path)
-        return result
+        result = generate_html(payload, output_html_path=output_html_path, document_only=True)
+        if not result.get('card_count', 0) or 'document' not in result:
+            return result
+        return done(result, finished(result.pop('document')))
     documents, cards, items, type_counts = [], 0, 0, {}
-    with tempfile.TemporaryDirectory(prefix='.deck-', dir=work_dir) as folder:
-        for index, dataset in enumerate(datasets):
-            path = os.path.join(folder, f'{index}.html')
-            part = {'datasets': [dataset], 'customAssets': payload.get('customAssets', {}),
-                    'selectedAssets': payload.get('selectedAssets', {})}
-            result = generate_html(part, output_html_path=path) or {}
-            count = int(result.get('card_count', 0) or 0)
-            cards += count
-            items += int(result.get('item_count', 0) or 0)
-            for key, value in (result.get('type_counts') or {}).items():
-                type_counts[key] = type_counts.get(key, 0) + int(value)
-            # generate_html may return early without writing a deck.
-            if count > 0 and os.path.exists(path) and os.path.getsize(path) > 0:
-                # The merge splits on <script>, so imported markup is made inert first.
-                sanitize_deck_file(path)
-                document = read_text(path)
-                if '<body>' in document.lower():
-                    documents.append(document)
+    for dataset in datasets:
+        part = {'datasets': [dataset], 'customAssets': payload.get('customAssets', {}),
+                'selectedAssets': payload.get('selectedAssets', {})}
+        result = generate_html(part, output_html_path=None, document_only=True) or {}
+        count = int(result.get('card_count', 0) or 0)
+        cards += count
+        items += int(result.get('item_count', 0) or 0)
+        for key, value in (result.get('type_counts') or {}).items():
+            type_counts[key] = type_counts.get(key, 0) + int(value)
+        # generate_html may return early without a deck.
+        if count > 0 and result.get('document'):
+            document = finished(result['document'])
+            if '<body>' in document.lower():
+                documents.append(document)
     if cards <= 0 or not documents:
-        write_text(output_html_path, EMPTY_DECK)
-        return {'card_count': 0, 'item_count': 0, 'type_counts': {}}
-    write_text(output_html_path, merge_documents(documents))
-    finish(output_html_path)
-    return {'card_count': cards, 'item_count': items, 'type_counts': type_counts}
+        return done({'card_count': 0, 'item_count': 0, 'type_counts': {}}, EMPTY_DECK)
+    return done({'card_count': cards, 'item_count': items, 'type_counts': type_counts}, merge_documents(documents))

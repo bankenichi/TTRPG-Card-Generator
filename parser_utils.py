@@ -1,7 +1,22 @@
 import re
+from functools import lru_cache
+
 
 def clean_tags(text):
+    """Text with the data's {@tag ...} markup replaced by what it displays.
+
+    Card text is cleaned many times over (rendered, measured, split across cards, table cells
+    again for every column width tried), so results are kept: the function depends on its
+    text alone. Text without markup only loses its outer whitespace.
+    """
     text = str(text)
+    if '{' not in text and '}' not in text and '@' not in text and '*' not in text:
+        return text.strip()
+    return _clean_tags(text)
+
+
+@lru_cache(maxsize=1 << 15)
+def _clean_tags(text):
     LAST_PART_TAGS = {'homebrew'}
     DROP_TAGS = {'note', '5etools', 'quickref'}
     TITLE_TAGS = {'spell', 'item', 'condition', 'disease', 'background', 'race', 'optfeature', 'class', 'subclass', 'deity'}

@@ -7,6 +7,7 @@ from http.server import SimpleHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
 from local_http import LocalRequestHandler
 from deck_output import write_batches
+from deck_build import write_text
 from pdf_export import start_export, export_status
 
 # Import the core engine logic
@@ -29,10 +30,11 @@ possible_dirs = [os.path.join(SCRIPT_DIR, "icons"), os.path.join(CWD, "icons")]
 ICON_DIR = next((d for d in possible_dirs if os.path.isdir(d)), possible_dirs[0])
 
 
-def generate_html_isolated(payload, output_html_path=None):
+def generate_html_isolated(payload, output_html_path=None, keep_document=False):
     """Generate the deck for a request: each datasets[] entry in its own pass (see deck_build)."""
     from deck_build import generate_deck
-    return generate_deck(payload, output_html_path or "Custom_Deck_Cards.html", generate_html, SCRIPT_DIR)
+    return generate_deck(payload, output_html_path or "Custom_Deck_Cards.html", generate_html, SCRIPT_DIR,
+                         keep_document=keep_document)
 
 
 def get_available_svgs():
@@ -189,8 +191,16 @@ class GeneratorRequestHandler(LocalRequestHandler):
                 payload = validate_payload(self.read_json())
                 output_filename = "Custom_Deck_Cards.html"
                 
-                result = generate_html_isolated(payload, output_html_path=os.path.join(SCRIPT_DIR, output_filename))
-                manifest = write_batches(os.path.join(SCRIPT_DIR, output_filename)) if result.get("card_count", 0) else None
+                # The deck stays in memory until it is split into its sheet files.
+                output_path = os.path.join(SCRIPT_DIR, output_filename)
+                result = generate_html_isolated(payload, output_html_path=output_path, keep_document=True)
+                document = result.pop('document', None)
+                if result.get("card_count", 0):
+                    manifest = write_batches(output_path, text=document)
+                else:
+                    manifest = None
+                    if document is not None:
+                        write_text(output_path, document)
                 
                 if 'application/json' in self.headers.get('Accept', ''):
                     self.send_json({**result, 'sheet_count': manifest['sheet_count'] if manifest else 0,

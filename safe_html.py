@@ -97,18 +97,23 @@ def sanitize_card_html(markup):
             position = start + 1
 
 
-def sanitize_deck_file(path):
-    """Neutralize markup between <body> and the deck's own fit-to-card <script>."""
-    with open(path, encoding='utf-8', newline='') as source:
-        document = source.read()
+def sanitize_deck(document):
+    """The deck with the markup between <body> and its own fit-to-card <script> neutralized."""
     lowered = document.lower()
     body = lowered.find('<body>')
     script = lowered.rfind('<script>')
     if body < 0:
-        return
+        return document
     body += len('<body>')
     end = script if script > body else len(document)
-    cleaned = document[:body] + sanitize_card_html(document[body:end]) + document[end:]
+    return document[:body] + sanitize_card_html(document[body:end]) + document[end:]
+
+
+def sanitize_deck_file(path):
+    """sanitize_deck on a file, rewritten only if anything changed."""
+    with open(path, encoding='utf-8', newline='') as source:
+        document = source.read()
+    cleaned = sanitize_deck(document)
     if cleaned != document:
         with open(path, 'w', encoding='utf-8', newline='') as output:
             output.write(cleaned)
