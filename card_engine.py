@@ -1257,7 +1257,9 @@ def generate_html(payload, output_html_path=None, document_only=False, items_sli
         flat_de = join_run_in_headings(flatten_entries(item.get('entries', [])))
         plan = card_layout.plan_item(item, flat_de, footer_rows(item))
         for idx, content in enumerate(plan.cards):
-            ic = copy.deepcopy(item)
+            # Each card replaces only top-level fields, and rendering reads the item without changing it:
+            # a shallow copy is enough (the card's entries are the plan's, shared with the item already).
+            ic = dict(item)
             if len(plan.cards) > 1:
                 ic['name'] = f"{item.get('name', 'UNKNOWN')} {idx + 1}/{len(plan.cards)}"
 

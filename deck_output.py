@@ -5,6 +5,91 @@ import re
 
 BATCH_SHEETS = 20
 
+# Every card carries its artwork (icon, divider, watermark and background, some 23 KB) and most cards
+# of a sheet carry the same artwork. A sheet file holds each piece once: a <template data-art> at the
+# top of the page, and on the cards a <template data-use> where a drawing was, or a token
+# (\ue000name\ue001) where a background address was in the card's style. ART_SCRIPT, run first by the
+# deck's own script (so before anything measures, fits or draws the page), puts every piece back and
+# removes the templates: the page is then exactly the page the engine wrote.
+_ART_OPENINGS = ('<svg class="icon-art"', '<svg class="divider-art"', '<svg class="watermark"')
+_CARD_OPEN, _STYLE_OPEN = '<div class="card ', '" style="'
+_PAGE = '<div class="page">'
+ART_SCRIPT = (
+    "(()=>{for(const page of document.querySelectorAll('.page')){const art={};"
+    "for(const t of page.querySelectorAll(':scope>template[data-art]')){art[t.dataset.art]=t;t.remove();}"
+    "for(const use of page.querySelectorAll('template[data-use]'))use.replaceWith(document.importNode(art[use.dataset.use].content,true));"
+    "for(const card of page.querySelectorAll('[style*=\"\\ue000\"]'))card.setAttribute('style',"
+    "card.getAttribute('style').replace(/\\ue000(\\w+)\\ue001/g,(_,name)=>\"url('\"+art[name].dataset.uri+\"')\"));}})();")
+
+
+def share_art(sheet):
+    """The sheet with each repeated drawing and background address written once (see ART_SCRIPT).
+
+    One pass of plain string searches (this runs on every sheet, on a phone too): only the places found
+    here are rewritten, a drawing where the engine put one (an <svg> of its own art classes with nothing
+    nested) and a background address inside a card's own style attribute."""
+    if not sheet.startswith(_PAGE):
+        return sheet
+    find = sheet.find
+    places = []                        # (start, end, key): key is the drawing's text or the address
+    drawings, addresses = {}, {}
+    position = 0
+    while (start := find('<svg class="', position)) >= 0:
+        end = find('</svg>', start)
+        if end < 0:
+            break
+        end += 6
+        if sheet.startswith(_ART_OPENINGS, start) and sheet.count('<svg', start + 4, end) == 0:
+            text = sheet[start:end]
+            drawings[text] = drawings.get(text, 0) + 1
+            places.append((start, end, text))
+            position = end
+        else:
+            position = start + 4
+    position = 0
+    while (start := find(_CARD_OPEN, position)) >= 0:
+        quote = find('"', start + len(_CARD_OPEN))
+        if quote < 0:
+            break
+        position = quote + 1
+        if not sheet.startswith(_STYLE_OPEN, quote):
+            continue
+        style_end = find('"', quote + len(_STYLE_OPEN))
+        if style_end < 0:
+            break
+        at = quote + len(_STYLE_OPEN)
+        while (at := find("url('data:", at, style_end)) >= 0:
+            close = find("')", at, style_end)
+            if close < 0:
+                break
+            uri = sheet[at + 5:close]
+            if '<' not in uri and '>' not in uri and "'" not in uri:
+                addresses[uri] = addresses.get(uri, 0) + 1
+                places.append((at, close + 2, uri))
+            at = close + 2
+        position = style_end + 1
+    names = {text: f'a{n}' for n, text in enumerate(t for t, count in drawings.items() if count > 1)}
+    names.update({uri: f'u{n}' for n, uri in enumerate(u for u, count in addresses.items() if count > 1)})
+    if not names:
+        return sheet
+    out, position = [_PAGE], len(_PAGE)
+    out += [f'<template data-art="{name}">{text}</template>' for text, name in names.items() if name[0] == 'a']
+    out += [f'<template data-art="{name}" data-uri="{uri}"></template>' for uri, name in names.items() if name[0] == 'u']
+    for start, end, key in sorted(places):
+        name = names.get(key)
+        if name is None:
+            continue
+        out.append(sheet[position:start])
+        out.append(f'<template data-use="{name}"></template>' if name[0] == 'a' else f'\ue000{name}\ue001')
+        position = end
+    out.append(sheet[position:])
+    return ''.join(out)
+
+
+def with_art_script(tail):
+    """The deck's tail with ART_SCRIPT first in its script."""
+    return tail.replace('<script>', '<script>' + ART_SCRIPT, 1) if '<script>' in tail and ART_SCRIPT not in tail else tail
+
 
 def split_document(text):
     match = re.search(r'<body>(.*?)(?=<script>|</body>)', text, re.S | re.I)
@@ -30,10 +115,11 @@ def write_batches(path, sheets_per_batch=BATCH_SHEETS, platform='desktop', text=
         with path.open(encoding='utf-8', newline='') as source:
             text = source.read()
     head, sheets, tail = split_document(text)
+    tail = with_art_script(tail)
     paths = [path.with_name(f'{path.stem}_sheet_{i+1:04d}.html') for i in range(len(sheets))]
     for output, sheet in zip(paths, sheets):
         with output.open('w', encoding='utf-8', newline='') as target:
-            target.write(head + sheet + tail)
+            target.write(head + share_art(sheet) + tail)
     manifest = {'files': [p.name for p in paths], 'sheet_count': len(sheets),
                 'kind': 'Backs' if path.stem.endswith('Backs') else 'Cards', 'platform': platform}
     path.with_suffix('.manifest.json').write_text(json.dumps(manifest), encoding='utf-8')

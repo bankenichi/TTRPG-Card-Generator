@@ -27,6 +27,18 @@ class SourceLabelTest(unittest.TestCase):
             self.assertIn(body,updated);self.assertIn('<script>if(a < b) run();</script>',updated)
             apply_source_labels(path,self.labels);self.assertEqual(path.read_text(encoding='utf-8'),updated)
 
+    def test_a_bare_ampersand_is_kept_as_written(self):
+        # An HTML parser reads "&D" in "D&D community" as a reference and wrote it back as "&D;", which the
+        # card then showed: "D&D; community". Outside the source line the text is kept; inside it, "&amp;".
+        from source_labels import label_sources
+        body='<div class="content-inner"><p>Thanks to the D&D community, R&amp;D &copy; &#169;.</p></div>'
+        html=('<!DOCTYPE html><html><body><div class="meta"><span>Tools & Kits</span><span style="font-style: italic;">'
+              'XUA2022CLERICANDREVISEDSPECIES p.23</span></div>'+body+'<script>if(a && b) run();</script></body></html>')
+        updated,result=label_sources(html,self.labels)
+        self.assertEqual(result['changed_labels'],1)
+        self.assertIn(body,updated);self.assertNotIn('D&D;',updated)
+        self.assertIn('<span>Tools &amp; Kits</span>',updated);self.assertIn('<script>if(a && b) run();</script>',updated)
+
     def test_index_entries_outside_their_folder_are_skipped(self):
         # Labels are cosmetic: one bad index path must not stop every deck from generating.
         with tempfile.TemporaryDirectory() as temp:
