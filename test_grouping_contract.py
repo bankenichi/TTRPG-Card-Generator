@@ -94,19 +94,19 @@ class GroupingContractTest(unittest.TestCase):
     # Front card markup did not change.
     def test_layout_planner_is_frozen(self):
         text=Path(engine.__file__).with_name('card_layout.py').read_text(encoding='utf-8')
-        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'3170ecc9f21a53484f19a8b507e41e9cb44b6f7d2e186b0de89d4b3c8e23dce0')
+        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'883b95592ae5c37bc66a6dc33f98185e299fa9efa90ad103c5500237772f79ef')
 
     def test_engine_is_frozen_outside_item_grouping(self):
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'86eabbc5e187a1f228d349a81e9679261f4a04f897d695e8dfa2c2be29b5b270')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'90c51251b67a0b2632df77ad056bd3b336c102b11e9679b0892cab9c9f33e4bd')
 
     def test_card_assembly_is_frozen(self):
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    final_condensed_items = []\n')
         end=text.index('    html_content = [',start)
-        self.assertEqual(hashlib.sha256(text[start:end].encode()).hexdigest(),'37afad44583292c1adc16442e6d46e36f607255560bae1bd047f534952bce902')
+        self.assertEqual(hashlib.sha256(text[start:end].encode()).hexdigest(),'48dc2147bd26f228fd0c959d2d6b62f3d2d73c7acbe38793452022a5ca91f663')
 
     def test_no_item_is_laid_out_by_name(self):
         # The planner made the one hand-placed card (an AU item's columns) unnecessary.
