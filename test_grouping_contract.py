@@ -97,7 +97,7 @@ class GroupingContractTest(unittest.TestCase):
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'d17438a103a1431555ff489743ffc01953b11e76e03bf46070bba5eaf62a0b29')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'290c183c57737cdb0515d20c34a40f8e0e87ac4de4fb984b22e0eeaa21260e7e')
 
     def test_card_assembly_is_frozen(self):
         text=Path(engine.__file__).read_text(encoding='utf-8')

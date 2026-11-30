@@ -91,7 +91,7 @@ class WorkerRunTest(unittest.TestCase):
         # A print call costs the same whatever it holds; see PRINT_GROUP_SHEETS for what makes grouping safe.
         self.assertEqual(pdf_export.PRINT_GROUP_SHEETS, 16)
         self.assertIn('.page{contain:strict!important}', pdf_layout.PRINT_SHEET_CSS)
-        self.assertIn('maskImage', pdf_layout.DECODE_MASKS)
+        self.assertIn('__decodedImages', pdf_layout.DECODE_MASKS)
         page = lambda head, *sheets: f'<html><head>{head}</head><body>' + ''.join(f'<div class="page">{n}</div>' for n in sheets) + '</body></html>'
         job = {'documents': [page('a', 1, 2), page('a', 3), page('b', 4)]}
         groups = [count for count, _ in pdf_export._sheet_groups(job, 2)]

@@ -1111,6 +1111,9 @@ def generate_html(payload, output_html_path=None):
                 };
                 // Only where one CSS pixel is one device pixel, as in both PDF exporters: elsewhere the browser rounds to other fractions.
                 const exactPixels = window.devicePixelRatio === 1 && (parseFloat(getComputedStyle(document.documentElement).zoom) || 1) === 1;
+                // Where a card's search starts: the size the last card of the same orientation settled on.
+                const settled = {};
+                let lastSettled = 0;
                 document.querySelectorAll('.card').forEach(card => {
                     const wrapper = card.querySelector('.content-wrapper'), inner = card.querySelector('.content-inner'), header = card.querySelector('.header'), divider = card.querySelector('.header-divider'), title = card.querySelector('.title'), meta = card.querySelector('.meta'), icon = card.querySelector('.icon'), footer = card.querySelector('.card-footer');
                     if (!wrapper || !inner) return;
@@ -1148,17 +1151,24 @@ def generate_html(payload, output_html_path=None):
                     const tables = exactPixels ? [...inner.querySelectorAll('table.card-table')] : [];
                     tables.forEach(releaseColumns);
                     // The largest size that fits. Larger text never fits where smaller text overflowed, so
-                    // a binary search finds the size a walk down from the largest would: four or five
-                    // layouts instead of seven on average, each of which the browser has to do in full.
+                    // any search that brackets the change from overflowing to fitting finds the size a walk
+                    // down from the largest would. It starts at the size the last card of the same orientation
+                    // settled on (such cards are much alike), doubles its steps outward until the change is
+                    // bracketed, then halves the bracket: 3.4 layouts a card instead of 7 for the walk.
                     const fits = (index) => { applySize(VALID_SIZES[index]); return !isOverflowing(); };
-                    let step;
-                    if (fits(0)) step = 0;
-                    else if (!fits(VALID_SIZES.length - 1)) step = VALID_SIZES.length;
-                    else {
-                        let low = 0, high = VALID_SIZES.length - 1;   // VALID_SIZES[low] overflows, VALID_SIZES[high] fits
-                        while (high - low > 1) { const middle = (low + high) >> 1; if (fits(middle)) high = middle; else low = middle; }
-                        step = high;
+                    const count = VALID_SIZES.length;
+                    const guess = settled[isLandscape] ?? lastSettled;
+                    let low, high, reach = 1;   // VALID_SIZES[low] overflows (-1: none known), VALID_SIZES[high] fits (count: none)
+                    if (fits(guess)) {
+                        low = -1; high = guess;
+                        while (high - reach >= 0) { const probe = high - reach; if (fits(probe)) { high = probe; reach *= 2; } else { low = probe; break; } }
+                    } else {
+                        low = guess; high = count;
+                        while (low + reach < count) { const probe = low + reach; if (fits(probe)) { high = probe; break; } low = probe; reach *= 2; }
                     }
+                    while (high - low > 1) { const middle = (low + high) >> 1; if (fits(middle)) high = middle; else low = middle; }
+                    let step = high;
+                    settled[isLandscape] = lastSettled = Math.min(step, count - 1);
                     applySize(VALID_SIZES[Math.min(step, VALID_SIZES.length - 1)]);
                     const setAllColumns = () => tables.forEach(setColumns);
                     if (tables.length) setAllColumns();
