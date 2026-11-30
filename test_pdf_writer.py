@@ -45,6 +45,28 @@ class PdfWriterTest(unittest.TestCase):
             from pypdf import PdfReader
             self.assertEqual(PdfReader(folder / 'merged.pdf').pages[1].extract_text().strip(), 'A')
 
+    def test_card_backs_are_printed_not_left_blank(self):
+        # pdf_draw.js draws cards only; a sheet of card backs goes to Chromium's print and shows its back image.
+        import card_engine, pdf_export
+        from pypdf import PdfReader
+        catalog = json.loads((pdf_writer.ROOT / 'datasets.json').read_text(encoding='utf-8'))
+        payload = {'datasets': [{'name': 'Spells', 'file': catalog['Spells']['file'], 'filters': {'level': ['1']}}], 'customAssets': {}, 'selectedAssets': {}}
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            card_engine.generate_backs_html(payload, str(folder / 'Custom_Deck_Backs.html'))
+            result = pdf_export.render_pdf([folder / 'Custom_Deck_Backs.html'], folder / 'backs.pdf', max_workers=1)
+            self.assertEqual(result['drawn_sheets'], 0)
+            for page in PdfReader(folder / 'backs.pdf').pages:
+                images = [x for x in self._xobjects(page) if x.get('/Subtype') == '/Image']
+                self.assertTrue(images, 'a page of card backs has no back image')
+
+    def _xobjects(self, holder):
+        found = []
+        for item in (holder.get('/Resources') or {}).get('/XObject', {}).values():
+            item = item.get_object(); found.append(item)
+            if item.get('/Subtype') == '/Form': found += self._xobjects(item)
+        return found
+
 
 if __name__ == '__main__':
     unittest.main()
