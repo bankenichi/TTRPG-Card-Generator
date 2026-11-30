@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from pypdf import PdfReader, PdfWriter
 
 import pdf_export
+import pdf_layout
 from pdf_layout import text_signature
 from test_compact_pdf import text_pdf
 
@@ -86,12 +87,15 @@ class WorkerRunTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'sheet count'):
                 pdf_export._check_pages(dict(job, total=4))
 
-    def test_one_sheet_per_print_call(self):
-        self.assertEqual(pdf_export.PDF_BATCH_SHEETS, 1)
-        with tempfile.TemporaryDirectory() as temp:
-            source = deck(Path(temp, 'deck.html'), 2)
-            with self.assertRaisesRegex(ValueError, 'one sheet per job'):
-                pdf_export._render_batch({'document': str(source), 'pdf': str(Path(temp, 'deck.pdf')), 'first_sheet': 1})
+    def test_sheets_are_printed_in_groups(self):
+        # A print call costs the same whatever it holds; see PRINT_GROUP_SHEETS for what makes grouping safe.
+        self.assertEqual(pdf_export.PRINT_GROUP_SHEETS, 16)
+        self.assertIn('.page{contain:strict!important}', pdf_layout.PRINT_SHEET_CSS)
+        self.assertIn('maskImage', pdf_layout.DECODE_MASKS)
+        page = lambda head, *sheets: f'<html><head>{head}</head><body>' + ''.join(f'<div class="page">{n}</div>' for n in sheets) + '</body></html>'
+        job = {'documents': [page('a', 1, 2), page('a', 3), page('b', 4)]}
+        groups = [count for count, _ in pdf_export._sheet_groups(job, 2)]
+        self.assertEqual(groups, [2, 1, 1])     # at most two per call, and only sheets with the same head together
 
     def test_sheets_are_laid_out_at_print_scale(self):
         # One device pixel per CSS pixel is what every Chromium prints at and what the
