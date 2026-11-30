@@ -1032,11 +1032,18 @@ def _deck_script():
                         active = active.filter(entry => !entry.next.done);
                     }
                 };
-                // The page's first card of each orientation is fitted alone, from the largest size (or from where the
-                // other orientation's first card settled), and the rest start where it settled: such cards are much alike.
-                const settled = {};
-                for (const job of jobs) if (!(job.isLandscape in settled)) { fitAll([job], () => settled.false ?? settled.true ?? 0); settled[job.isLandscape] = Math.min(job.step, count - 1); job.first = true; }
-                fitAll(jobs.filter(job => !job.first), job => settled[job.isLandscape]);
+                // Where each search starts. The exporters supply window.fitGuess (pdf_layout.FIT_CARDS): the size a card's
+                // text is expected to settle on; the search starts one size above it, the size expected to overflow, so a
+                // good guess costs two layouts. Without it, the page's first card of each orientation is fitted alone, from
+                // the largest size (or from where the other orientation's first card settled), and the rest start where it
+                // settled: such cards are much alike.
+                if (typeof window.fitGuess === 'function') {
+                    fitAll(jobs, job => Math.max(0, Math.min(count - 1, window.fitGuess(job.card, VALID_SIZES) - 1)));
+                } else {
+                    const settled = {};
+                    for (const job of jobs) if (!(job.isLandscape in settled)) { fitAll([job], () => settled.false ?? settled.true ?? 0); settled[job.isLandscape] = Math.min(job.step, count - 1); job.first = true; }
+                    fitAll(jobs.filter(job => !job.first), job => settled[job.isLandscape]);
+                }
                 // Every card at its size, then every table's columns as setColumns sets them, each measurement taken for all tables in one layout.
                 jobs.forEach(job => job.applySize(VALID_SIZES[Math.min(job.step, count - 1)]));
                 const states = jobs.flatMap(job => job.tables).map(table => ({table, natural: measureColumns(table), kept: table.style.width})).filter(state => state.natural);
