@@ -929,6 +929,12 @@ def _deck_script():
                     table.style.width = 'max-content'; const unwrapped = measureColumns(table);
                     table.style.width = 'min-content'; const wrapped = measureColumns(table);
                     table.style.width = kept;
+                    const widths = columnWidths(table, natural, extra, unwrapped, wrapped);
+                    if (!widths) return;
+                    placeColumns(table, widths);
+                    if (measureColumns(table).cells.some((value, index) => Math.abs(value - widths[index]) > 0.001)) releaseColumns(table);
+                };
+                const columnWidths = (table, natural, extra, unwrapped, wrapped) => {
                     const high = unwrapped.cells, low = wrapped.text.map((value, index) => value + extra[index]);
                     // The widths the stylesheet gives the .auto-w and .col-2 cells, in percent.
                     const percent = high.map(() => 0);
@@ -939,17 +945,20 @@ def _deck_script():
                     const last = percent.lastIndexOf(0) < 0 ? widths.length - 1 : percent.lastIndexOf(0);
                     widths[last] = 0; widths[last] = total - sum(widths);
                     // The browser's own widths are these to within its rounding; anything further off is a table this arithmetic does not describe.
-                    if (widths.some((value, index) => Math.abs(value - natural.cells[index]) > 3 / 64)) return;
+                    if (widths.some((value, index) => Math.abs(value - natural.cells[index]) > 3 / 64)) return null;
+                    return widths;
+                };
+                const placeColumns = (table, widths) => {
                     const group = document.createElement('colgroup'); group.className = 'fitted-columns';
                     for (const value of widths) { const column = document.createElement('col'); column.style.width = value + 'px'; group.append(column); }
                     table.prepend(group); table.style.tableLayout = 'fixed';
-                    if (measureColumns(table).cells.some((value, index) => Math.abs(value - widths[index]) > 0.001)) releaseColumns(table);
                 };
                 // Only where one CSS pixel is one device pixel, as in both PDF exporters: elsewhere the browser rounds to other fractions.
                 const exactPixels = window.devicePixelRatio === 1 && (parseFloat(getComputedStyle(document.documentElement).zoom) || 1) === 1;
-                // Where a card's search starts: the size the last card of the same orientation settled on.
-                const settled = {};
-                let lastSettled = 0;
+                // Each card is fitted on its own terms, but every card of the page takes each step at once: all are
+                // given their next size, then all are measured, so the page is laid out once a step instead of once a
+                // card a step. A card keeps to its own box, so none measures differently for the others changing too.
+                const jobs = [];
                 document.querySelectorAll('.card').forEach(card => {
                     const wrapper = card.querySelector('.content-wrapper'), inner = card.querySelector('.content-inner'), header = card.querySelector('.header'), divider = card.querySelector('.header-divider'), title = card.querySelector('.title'), meta = card.querySelector('.meta'), icon = card.querySelector('.icon'), footer = card.querySelector('.card-footer');
                     if (!wrapper || !inner) return;
@@ -986,32 +995,63 @@ def _deck_script():
                     };
                     const tables = exactPixels ? [...inner.querySelectorAll('table.card-table')] : [];
                     tables.forEach(releaseColumns);
-                    // The largest size that fits. Larger text never fits where smaller text overflowed, so
-                    // any search that brackets the change from overflowing to fitting finds the size a walk
-                    // down from the largest would. It starts at the size the last card of the same orientation
-                    // settled on (such cards are much alike), doubles its steps outward until the change is
-                    // bracketed, then halves the bracket: 3.4 layouts a card instead of 7 for the walk.
-                    const fits = (index) => { applySize(VALID_SIZES[index]); return !isOverflowing(); };
-                    const count = VALID_SIZES.length;
-                    const guess = settled[isLandscape] ?? lastSettled;
-                    let low, high, reach = 1;   // VALID_SIZES[low] overflows (-1: none known), VALID_SIZES[high] fits (count: none)
-                    if (fits(guess)) {
-                        low = -1; high = guess;
-                        while (high - reach >= 0) { const probe = high - reach; if (fits(probe)) { high = probe; reach *= 2; } else { low = probe; break; } }
-                    } else {
-                        low = guess; high = count;
-                        while (low + reach < count) { const probe = low + reach; if (fits(probe)) { high = probe; break; } low = probe; reach *= 2; }
-                    }
-                    while (high - low > 1) { const middle = (low + high) >> 1; if (fits(middle)) high = middle; else low = middle; }
-                    let step = high;
-                    settled[isLandscape] = lastSettled = Math.min(step, count - 1);
-                    applySize(VALID_SIZES[Math.min(step, VALID_SIZES.length - 1)]);
-                    const setAllColumns = () => tables.forEach(setColumns);
-                    if (tables.length) setAllColumns();
-                    // Set columns are the browser's own to within 1/64 px. Should that ever push a card over, smaller sizes are tried with their columns set.
-                    while (tables.length && isOverflowing() && ++step < VALID_SIZES.length) { tables.forEach(releaseColumns); applySize(VALID_SIZES[step]); setAllColumns(); }
-                    if (isLandscape) card.style.removeProperty('transform');
+                    jobs.push({card, isLandscape, isOverflowing, applySize, tables,
+                        // Whether the card fits, how tall its text is and how much room there is (the text box is as tall as its text).
+                        measure: () => ({fits: !isOverflowing(), need: inner.scrollHeight, have: wrapper.clientHeight})});
                 });
+                const count = VALID_SIZES.length;
+                const lineHeight = (size) => 1.1 + (size - MIN_SIZE) / (11.5 - MIN_SIZE) * 0.25;
+                // The largest size that fits. Larger text never fits where smaller text overflowed, so any search
+                // that brackets the change from overflowing to fitting finds the size a walk down from the largest
+                // would; only the sizes tried differ. Each try says how tall the text came out, and text grows with
+                // the square of its size and with its line height, so the next size tried is the largest expected to
+                // fit, within what the tries so far bracket. After four tries the bracket is halved instead. 2.8
+                // layouts a card, where halving alone took 3.8 and a walk 7. A generator: it yields each index to
+                // try, is sent how the card measured there, and returns the index found (count: none fits).
+                function* search(guess) {
+                    let low = -1, high = count, probe = guess, tries = 0;   // VALID_SIZES[low] overflows, VALID_SIZES[high] fits
+                    for (;;) {
+                        const result = yield probe; tries++;
+                        if (result.fits) high = probe; else low = probe;
+                        if (high - low <= 1) return high;
+                        if (tries > 3 || !(result.need > 0)) { probe = (low + high) >> 1; continue; }
+                        const size = VALID_SIZES[probe], grown = (index) => result.need * (VALID_SIZES[index] / size) ** 2 * lineHeight(VALID_SIZES[index]) / lineHeight(size);
+                        let next = low + 1;
+                        while (next < high - 1 && grown(next) > result.have) next++;
+                        probe = next;
+                    }
+                }
+                const fitAll = (group, guess) => {
+                    let active = group.map(job => { const steps = search(guess(job)); return {job, steps, next: steps.next()}; });
+                    while (active.length) {
+                        active.forEach(entry => entry.job.applySize(VALID_SIZES[entry.next.value]));
+                        active.forEach(entry => { entry.next = entry.steps.next(entry.job.measure()); if (entry.next.done) entry.job.step = entry.next.value; });
+                        active = active.filter(entry => !entry.next.done);
+                    }
+                };
+                // The page's first card of each orientation is fitted alone, from the largest size (or from where the
+                // other orientation's first card settled), and the rest start where it settled: such cards are much alike.
+                const settled = {};
+                for (const job of jobs) if (!(job.isLandscape in settled)) { fitAll([job], () => settled.false ?? settled.true ?? 0); settled[job.isLandscape] = Math.min(job.step, count - 1); job.first = true; }
+                fitAll(jobs.filter(job => !job.first), job => settled[job.isLandscape]);
+                // Every card at its size, then every table's columns as setColumns sets them, each measurement taken for all tables in one layout.
+                jobs.forEach(job => job.applySize(VALID_SIZES[Math.min(job.step, count - 1)]));
+                const states = jobs.flatMap(job => job.tables).map(table => ({table, natural: measureColumns(table), kept: table.style.width})).filter(state => state.natural);
+                const rulers = states.map(state => state.natural.first.map(cell => cell.appendChild(ruler.cloneNode())));
+                states.forEach((state, index) => { state.extra = state.natural.first.map((cell, column) => cell.getBoundingClientRect().width - rulers[index][column].getBoundingClientRect().width); });
+                rulers.flat().forEach(placed => placed.remove());
+                states.forEach(state => { state.table.style.width = 'max-content'; }); states.forEach(state => { state.unwrapped = measureColumns(state.table); });
+                states.forEach(state => { state.table.style.width = 'min-content'; }); states.forEach(state => { state.wrapped = measureColumns(state.table); });
+                const placed = [];
+                states.forEach(state => { state.table.style.width = state.kept; const widths = columnWidths(state.table, state.natural, state.extra, state.unwrapped, state.wrapped); if (widths) placed.push([state.table, widths]); });
+                placed.forEach(([table, widths]) => placeColumns(table, widths));
+                placed.forEach(([table, widths]) => { if (measureColumns(table).cells.some((value, index) => Math.abs(value - widths[index]) > 0.001)) releaseColumns(table); });
+                // Set columns are the browser's own to within 1/64 px. Should that ever push a card over, smaller sizes are tried with their columns set.
+                for (const job of jobs) {
+                    let step = job.step;
+                    while (job.tables.length && job.isOverflowing() && ++step < count) { job.tables.forEach(releaseColumns); job.applySize(VALID_SIZES[step]); job.tables.forEach(setColumns); }
+                }
+                jobs.forEach(job => { if (job.isLandscape) job.card.style.removeProperty('transform'); });
             };
         </script></body></html>""".replace('__MAX_BODY_SIZE__', str(card_layout.MAX_FONT))
 
