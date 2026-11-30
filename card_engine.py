@@ -777,7 +777,239 @@ def entry_passes(norm_item, filters):
     return True
 
 
-def generate_html(payload, output_html_path=None, document_only=False):
+CARDS_PER_PAGE = 9
+
+
+def page_markup(card_slots):
+    """The rendered cards on Letter sheets, nine to a sheet, as generate_html lays them out."""
+    markup = []
+    for i in range(0, len(card_slots), CARDS_PER_PAGE):
+        markup.append('<div class="page">')
+        markup.extend(card_slots[i:i + CARDS_PER_PAGE])
+        markup.append('</div>')
+    return markup
+
+
+def assemble_document(card_slots):
+    """The deck generate_html makes, from its rendered cards (the slices of one category, in order)."""
+    return "\n".join([_deck_head(), *page_markup(card_slots), _deck_script()])
+
+
+def _deck_head():
+    return f"""
+    <!DOCTYPE html>
+    <html lang="en">
+    <head><meta charset="UTF-8"><title>Custom TTRPG Deck</title>
+        <style>
+            @import url('https://fonts.googleapis.com/css2?family=Open+Sans:ital,wght@0,400;0,700;1,400;1,700&display=swap');
+            * {{ box-sizing: border-box; }}
+            body {{ font-family: 'Open Sans', sans-serif; background-color: #2b2b2b; margin: 0; padding: 20px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+            @media print {{ body {{ background-color: white; padding: 0; }} @page {{ size: letter; margin: 0; }} }}
+            .page {{ width: 8.5in; height: 11in; display: grid; grid-template-columns: repeat(3, 2.5in); grid-template-rows: repeat(3, 3.5in); margin: 0 auto; padding: 0.25in 0.5in; page-break-after: always; background-color: white; }}
+            .card-slot {{ width: 2.5in; height: 3.5in; display: flex; align-items: center; justify-content: center; position: relative; }}
+            .card {{ position: relative; border-style: solid; border-width: 3px; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; flex-shrink: 0; border-color: var(--primary); background-color: var(--bg); }}
+            .card::before {{ content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-image: var(--bg-uri); background-size: 100% 100%; background-repeat: no-repeat; background-position: center; z-index: 0; }}
+            .card::after {{ content: ""; position: absolute; top: 50%; left: 50%; width: 75%; height: 75%; transform: translate(-50%, -50%); background-color: var(--primary); mask-image: var(--watermark-uri); -webkit-mask-image: var(--watermark-uri); mask-size: contain; -webkit-mask-size: contain; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; mask-position: center; -webkit-mask-position: center; z-index: 0; opacity: 0.25; pointer-events: none; }}
+            .portrait {{ width: 2.5in; height: 3.5in; padding: 16px; display: flex; flex-direction: column; }}
+            .landscape {{ width: 3.5in; height: 2.5in; transform: rotate(-90deg); padding: 6px 16px; display: flex; flex-direction: column; }}
+            .header, .header-divider, .content-wrapper {{ position: relative; z-index: 1; width: 100%; }}
+            .header {{ display: flex; align-items: center; gap: 12px; margin-bottom: 2px; padding: 0; }}
+            .content-wrapper {{ flex-grow: 1; overflow: hidden; display: flex; flex-direction: column; padding: 0; min-height: 0; }}
+            .icon {{ width: 34px; height: 34px; flex-shrink: 0; background-color: var(--primary); mask-image: var(--icon-uri); -webkit-mask-image: var(--icon-uri); mask-size: contain; -webkit-mask-size: contain; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; mask-position: center; -webkit-mask-position: center; }}
+            .title-box {{ flex-grow: 1; min-width: 0; display: flex; flex-direction: column; }}
+            .title {{ font-size: 12px; font-weight: bold; text-transform: uppercase; margin: 0; line-height: 1.1; color: var(--primary); word-wrap: break-word; }}
+            .meta {{ display: flex; justify-content: space-between; font-size: 8px; font-weight: bold; margin-top: 4px; color: var(--primary); }}
+            .meta span {{ min-width: 0; overflow-wrap: anywhere; }}
+            .content-inner {{ width: 100%; min-width: 0; height: max-content; overflow-wrap: anywhere; word-wrap: break-word; padding-bottom: 2px; }}
+            .content-inner p {{ margin: 0 0 0.4em 0; color: #111111; break-inside: auto; overflow-wrap: anywhere; }}
+            .card-list {{ margin: 0 0 0.4em 0; padding-left: 1.2em; color: #111111; }}
+            .card-nested {{ margin: 0 0 0.4em 0; color: #111111; break-after: avoid; }}
+            .card-strong {{ color: var(--primary); }}
+            
+            .card-table-block {{ display: block; width: 100%; max-width: 100%; break-inside: avoid; }}
+            .card-table {{ border-color: var(--primary); color: #111111; width: 100%; table-layout: auto; border-collapse: collapse; margin-bottom: 0.4em; }}
+            .card-table th, .card-table td {{ border-color: var(--primary); border: 1px solid; padding: 2px 4px; text-align: left; font-size: var(--cell-size, 0.9em) !important; font-family: var(--cell-font, inherit); min-width: 0; max-width: 100%; word-wrap: break-word; white-space: normal; vertical-align: top; }}
+            .card-table th {{ color: var(--primary); background-color: rgba(0,0,0,0.05); }}
+            .card-table.compact th, .card-table.compact td {{ padding-top: 1px; padding-bottom: 1px; }}
+            .card-table tr {{ break-inside: avoid; page-break-inside: avoid; }}
+            .card-table thead {{ display: table-row-group; break-after: avoid; }}
+            .card-table tbody tr:nth-child(even) {{ background-color: color-mix(in srgb, var(--primary) 10%, transparent); }}
+            
+            .auto-w {{ width: 1%; white-space: nowrap !important; }}  /* the fit script's setColumns knows these two widths */
+            .text-center {{ text-align: center !important; }}
+            .text-right {{ text-align: right !important; }}
+            .text-left {{ text-align: left !important; }}
+            .border-0 {{ border: none !important; }}
+            .col-2 {{ width: 16.666% !important; }}
+            
+            .header-divider {{ display: block; width: min(2in, 100%); max-width: 2in !important; height: 10px !important; flex-shrink: 0; margin: 6px auto; background-color: var(--primary); mask-image: var(--divider-uri); -webkit-mask-image: var(--divider-uri); mask-size: 100% 100%; -webkit-mask-size: 100% 100%; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; mask-position: center; -webkit-mask-position: center; }}
+            .icon.drawn, .header-divider.drawn {{ background-color: transparent; mask-image: none; -webkit-mask-image: none; }}
+            .icon.drawn > svg, .header-divider.drawn > svg {{ display: block; width: 100%; height: 100%; color: var(--primary); }}
+            .card.drawn-watermark::after {{ content: none; }}
+            .card > svg.watermark {{ position: absolute; top: 50%; left: 50%; width: 75%; height: 75%; transform: translate(-50%, -50%); color: var(--primary); z-index: 0; opacity: 0.25; pointer-events: none; }}
+            .card-footer {{ display: flex; flex-direction: column; margin-top: auto; padding-top: 6px; color: var(--primary); font-size: 8px; font-weight: bold; z-index: 1; border-top: 1px solid transparent; }}
+        </style>
+    </head><body>"""
+
+
+def _deck_script():
+    return """
+        <script>
+            window.onload = async function() {
+                const MAX_BODY_SIZE = __MAX_BODY_SIZE__;
+                const VALID_SIZES = [11.5, 11.25, 11.0, 10.75, 10.5, 10.25, 10.0, 9.75, 9.5, 9.25, 9.0, 8.75, 8.5, 8.25, 8.0, 7.75, 7.5, 7.25, 7.0, 6.75, 6.5, 6.25, 6.0, 5.75, 5.5, 5.25, 5.0, 4.75, 4.5].filter(size => size <= MAX_BODY_SIZE);
+                const MIN_SIZE = VALID_SIZES[VALID_SIZES.length - 1]; 
+                // Every font size is a whole number of quarter pixels, rounded down. They are the only
+                // sizes that Windows and Android draw alike: Chromium cuts a font size to 1/100 px and
+                // Android's text engine then cuts it to 1/64 px (9.88px is drawn at 9.875px there), which
+                // moved letters apart between the two platforms. Rounding down keeps the title, the type
+                // line, the footer and table cells within the room they had.
+                const snap = (size) => Math.floor(size * 4 + 1e-6) / 4;
+                // Each size has its own Open Sans family whose line metrics are fixed for that size
+                // (the app's font stylesheet defines them; see render_assets.font_css), so Android
+                // puts every baseline where Windows does. A browser that shows the deck with Google's
+                // own stylesheet has no such families and uses plain Open Sans.
+                const face = (size) => "'Open Sans " + size + "px', 'Open Sans', sans-serif";
+                await Promise.all([...document.fonts].filter(item => /Open Sans [0-9]/.test(item.family)).map(item => item.load().catch(() => null)));
+                // Table columns. The browser works their widths out in fractions and then rounds, and
+                // Chromium versions round differently: the desktop exporter's and an older Android
+                // WebView disagree by 1/64 px on some tables, which moves every letter in them. So the
+                // columns are set here, by the arithmetic the browser uses (the CSS width distribution)
+                // on what every version measures alike: the table's width, each column's width with
+                // nothing wrapped, the width of its widest wrapped line, and the padding and borders
+                // around it. (A column's narrowest width is not asked of the browser, because versions
+                // round that differently too.) Each width is
+                // rounded down to 1/64 px and the last column that takes up slack gets the rest, as in
+                // the desktop exporter's Chromium, whose tables this leaves as they were. A table whose
+                // widths the arithmetic does not reproduce, or that does not come out as set, is left
+                // to the browser.
+                const sum = (values) => values.reduce((total, value) => total + value, 0);
+                const lines = document.createRange();
+                const textWidth = (cell) => {
+                    let left = Infinity, right = -Infinity;
+                    lines.selectNodeContents(cell);
+                    for (const box of lines.getClientRects()) if (box.width) { left = Math.min(left, box.left); right = Math.max(right, box.right); }
+                    return right > left ? right - left : 0;
+                };
+                // Per column: the first cell that spans only it, that cell's width, and the widest text in such cells.
+                const measureColumns = (table) => {
+                    const first = [], cells = [], text = [];
+                    for (const row of table.rows) { let index = 0; for (const cell of row.cells) {
+                        if (cell.colSpan === 1) { if (!first[index]) { first[index] = cell; cells[index] = cell.getBoundingClientRect().width; } text[index] = Math.max(text[index] || 0, textWidth(cell)); }
+                        index += cell.colSpan; } }
+                    const count = Math.max(0, ...[...table.rows].map(row => sum([...row.cells].map(cell => cell.colSpan))));
+                    for (let index = 0; index < count; index++) if (!first[index]) return null;
+                    return count ? {first, cells, text} : null;
+                };
+                // What a cell is wider than its content by: its padding and its share of the borders.
+                const ruler = document.createElement('div');
+                const around = (cell) => { cell.append(ruler); const width = cell.getBoundingClientRect().width - ruler.getBoundingClientRect().width; ruler.remove(); return width; };
+                const share = (total, low, high, percent) => {
+                    const wanted = low.map((value, index) => percent[index] ? Math.max(value, percent[index] / 100 * total) : value);
+                    if (total <= sum(low)) return low.slice();
+                    if (total <= sum(wanted)) return low.map((value, index) => value + (wanted[index] - value) * (total - sum(low)) / (sum(wanted) - sum(low)));
+                    const top = high.map((value, index) => percent[index] ? wanted[index] : value);
+                    if (total <= sum(top)) return wanted.map((value, index) => value + (top[index] - value) * (total - sum(wanted)) / (sum(top) - sum(wanted)));
+                    const flexible = sum(high.filter((value, index) => !percent[index])), excess = total - sum(top);
+                    return top.map((value, index) => value + (flexible ? (percent[index] ? 0 : excess * high[index] / flexible) : excess * percent[index] / sum(percent)));
+                };
+                const releaseColumns = (table) => { table.querySelectorAll(':scope > colgroup.fitted-columns').forEach(group => group.remove()); table.style.removeProperty('table-layout'); };
+                const setColumns = (table) => {
+                    releaseColumns(table);
+                    const natural = measureColumns(table), kept = table.style.width;
+                    if (!natural) return;
+                    const extra = natural.first.map(around);
+                    table.style.width = 'max-content'; const unwrapped = measureColumns(table);
+                    table.style.width = 'min-content'; const wrapped = measureColumns(table);
+                    table.style.width = kept;
+                    const high = unwrapped.cells, low = wrapped.text.map((value, index) => value + extra[index]);
+                    // The widths the stylesheet gives the .auto-w and .col-2 cells, in percent.
+                    const percent = high.map(() => 0);
+                    for (const row of table.rows) { let index = 0; for (const cell of row.cells) {
+                        if (cell.colSpan === 1) { if (cell.matches('.auto-w')) percent[index] = Math.max(percent[index], 1); if (cell.matches('.col-2')) percent[index] = Math.max(percent[index], 16.666); }
+                        index += cell.colSpan; } }
+                    const total = sum(natural.cells), widths = share(total, low, high, percent).map(value => Math.floor(value * 64 + 1e-9) / 64);
+                    const last = percent.lastIndexOf(0) < 0 ? widths.length - 1 : percent.lastIndexOf(0);
+                    widths[last] = 0; widths[last] = total - sum(widths);
+                    // The browser's own widths are these to within its rounding; anything further off is a table this arithmetic does not describe.
+                    if (widths.some((value, index) => Math.abs(value - natural.cells[index]) > 3 / 64)) return;
+                    const group = document.createElement('colgroup'); group.className = 'fitted-columns';
+                    for (const value of widths) { const column = document.createElement('col'); column.style.width = value + 'px'; group.append(column); }
+                    table.prepend(group); table.style.tableLayout = 'fixed';
+                    if (measureColumns(table).cells.some((value, index) => Math.abs(value - widths[index]) > 0.001)) releaseColumns(table);
+                };
+                // Only where one CSS pixel is one device pixel, as in both PDF exporters: elsewhere the browser rounds to other fractions.
+                const exactPixels = window.devicePixelRatio === 1 && (parseFloat(getComputedStyle(document.documentElement).zoom) || 1) === 1;
+                // Where a card's search starts: the size the last card of the same orientation settled on.
+                const settled = {};
+                let lastSettled = 0;
+                document.querySelectorAll('.card').forEach(card => {
+                    const wrapper = card.querySelector('.content-wrapper'), inner = card.querySelector('.content-inner'), header = card.querySelector('.header'), divider = card.querySelector('.header-divider'), title = card.querySelector('.title'), meta = card.querySelector('.meta'), icon = card.querySelector('.icon'), footer = card.querySelector('.card-footer');
+                    if (!wrapper || !inner) return;
+                    const enlarged = [...card.querySelectorAll('.card-footer [style*="font-size: 1.4em"]')];
+                    const isLandscape = card.classList.contains('landscape');
+                    // A landscape card is measured upright. A transform moves a box without laying anything
+                    // out again, so the card stays upright for the whole fit and is turned back at the end.
+                    if (isLandscape) card.style.setProperty('transform', 'none', 'important');
+                    const isOverflowing = () => {
+                        let overflows = inner.scrollHeight > wrapper.clientHeight || inner.scrollWidth > wrapper.clientWidth;
+                        if (!overflows) {
+                            const wRect = wrapper.getBoundingClientRect(), tables = inner.querySelectorAll('.card-table-block');
+                            for (let i = 0; i < tables.length; i++) {
+                                const tRect = tables[i].getBoundingClientRect();
+                                if (tRect.bottom > wRect.bottom + 1.5 || tables[i].scrollWidth > tables[i].clientWidth + 1.5) { overflows = true; break; }
+                            }
+                        }
+                        return overflows;
+                    };
+                    const applySize = (size) => {
+                        const ratio = (size - MIN_SIZE) / (11.5 - MIN_SIZE);
+                        const small = snap(Math.max(size * 0.70, 6.3));
+                        inner.style.setProperty('font-size', size + 'px', 'important');
+                        inner.style.setProperty('font-family', face(size));
+                        inner.style.setProperty('--cell-size', snap(size * 0.9) + 'px');
+                        inner.style.setProperty('--cell-font', face(snap(size * 0.9)));
+                        inner.style.setProperty('line-height', (1.1 + ratio * 0.25).toFixed(2), 'important');
+                        if (footer) { footer.style.setProperty('font-size', small + 'px', 'important'); footer.style.setProperty('font-family', face(small)); enlarged.forEach(mark => { mark.style.setProperty('font-size', snap(small * 1.4) + 'px'); mark.style.setProperty('font-family', face(snap(small * 1.4))); }); }
+                        if (title) { title.style.setProperty('font-size', snap(Math.max(size * 1.04, 7)) + 'px', 'important'); title.style.setProperty('font-family', face(snap(Math.max(size * 1.04, 7)))); title.style.setProperty('line-height', (0.95 + ratio * 0.15).toFixed(2), 'important'); }
+                        if (meta) { meta.style.setProperty('font-size', small + 'px', 'important'); meta.style.setProperty('font-family', face(small)); meta.style.setProperty('margin-top', (ratio * 4).toFixed(1) + 'px', 'important'); }
+                        if (icon) { icon.style.setProperty('width', Math.max(size * 2.9, 12) + 'px', 'important'); icon.style.setProperty('height', Math.max(size * 2.9, 12) + 'px', 'important'); }
+                        if (header) { header.style.setProperty('gap', Math.max(size * 1.0, 2) + 'px', 'important'); header.style.setProperty('margin-bottom', (ratio * 2).toFixed(1) + 'px', 'important'); }
+                        if (divider) { divider.style.setProperty('height', (3 + ratio * 7).toFixed(1) + 'px', 'important'); divider.style.setProperty('margin', (0.5 + ratio * 5.5).toFixed(1) + 'px auto', 'important'); }
+                    };
+                    const tables = exactPixels ? [...inner.querySelectorAll('table.card-table')] : [];
+                    tables.forEach(releaseColumns);
+                    // The largest size that fits. Larger text never fits where smaller text overflowed, so
+                    // any search that brackets the change from overflowing to fitting finds the size a walk
+                    // down from the largest would. It starts at the size the last card of the same orientation
+                    // settled on (such cards are much alike), doubles its steps outward until the change is
+                    // bracketed, then halves the bracket: 3.4 layouts a card instead of 7 for the walk.
+                    const fits = (index) => { applySize(VALID_SIZES[index]); return !isOverflowing(); };
+                    const count = VALID_SIZES.length;
+                    const guess = settled[isLandscape] ?? lastSettled;
+                    let low, high, reach = 1;   // VALID_SIZES[low] overflows (-1: none known), VALID_SIZES[high] fits (count: none)
+                    if (fits(guess)) {
+                        low = -1; high = guess;
+                        while (high - reach >= 0) { const probe = high - reach; if (fits(probe)) { high = probe; reach *= 2; } else { low = probe; break; } }
+                    } else {
+                        low = guess; high = count;
+                        while (low + reach < count) { const probe = low + reach; if (fits(probe)) { high = probe; break; } low = probe; reach *= 2; }
+                    }
+                    while (high - low > 1) { const middle = (low + high) >> 1; if (fits(middle)) high = middle; else low = middle; }
+                    let step = high;
+                    settled[isLandscape] = lastSettled = Math.min(step, count - 1);
+                    applySize(VALID_SIZES[Math.min(step, VALID_SIZES.length - 1)]);
+                    const setAllColumns = () => tables.forEach(setColumns);
+                    if (tables.length) setAllColumns();
+                    // Set columns are the browser's own to within 1/64 px. Should that ever push a card over, smaller sizes are tried with their columns set.
+                    while (tables.length && isOverflowing() && ++step < VALID_SIZES.length) { tables.forEach(releaseColumns); applySize(VALID_SIZES[step]); setAllColumns(); }
+                    if (isLandscape) card.style.removeProperty('transform');
+                });
+            };
+        </script></body></html>""".replace('__MAX_BODY_SIZE__', str(card_layout.MAX_FONT))
+
+
+def generate_html(payload, output_html_path=None, document_only=False, items_slice=None):
     """The deck for a request. With document_only the deck is returned as result['document']
     and no file is written: deck_build merges a request's categories in memory."""
     if output_html_path is None:
@@ -957,6 +1189,11 @@ def generate_html(payload, output_html_path=None, document_only=False):
             t = str(item.get('_data_type', 'Unknown')).capitalize()
         type_counts[t] = type_counts.get(t, 0) + 1
 
+    if items_slice is not None:
+        # One slice of the items of this category (k of n, by position). Every process computes the same
+        # list above, so the slices of all processes together are exactly the items.
+        k, n = items_slice
+        condensed_items = condensed_items[len(condensed_items) * k // n:len(condensed_items) * (k + 1) // n]
     final_condensed_items = []
     for item in condensed_items:
         flat_de = join_run_in_headings(flatten_entries(item.get('entries', [])))
@@ -973,65 +1210,12 @@ def generate_html(payload, output_html_path=None, document_only=False):
 
     condensed_items = final_condensed_items
 
-    html_content = [f"""
-    <!DOCTYPE html>
-    <html lang="en">
-    <head><meta charset="UTF-8"><title>Custom TTRPG Deck</title>
-        <style>
-            @import url('https://fonts.googleapis.com/css2?family=Open+Sans:ital,wght@0,400;0,700;1,400;1,700&display=swap');
-            * {{ box-sizing: border-box; }}
-            body {{ font-family: 'Open Sans', sans-serif; background-color: #2b2b2b; margin: 0; padding: 20px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
-            @media print {{ body {{ background-color: white; padding: 0; }} @page {{ size: letter; margin: 0; }} }}
-            .page {{ width: 8.5in; height: 11in; display: grid; grid-template-columns: repeat(3, 2.5in); grid-template-rows: repeat(3, 3.5in); margin: 0 auto; padding: 0.25in 0.5in; page-break-after: always; background-color: white; }}
-            .card-slot {{ width: 2.5in; height: 3.5in; display: flex; align-items: center; justify-content: center; position: relative; }}
-            .card {{ position: relative; border-style: solid; border-width: 3px; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; flex-shrink: 0; border-color: var(--primary); background-color: var(--bg); }}
-            .card::before {{ content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-image: var(--bg-uri); background-size: 100% 100%; background-repeat: no-repeat; background-position: center; z-index: 0; }}
-            .card::after {{ content: ""; position: absolute; top: 50%; left: 50%; width: 75%; height: 75%; transform: translate(-50%, -50%); background-color: var(--primary); mask-image: var(--watermark-uri); -webkit-mask-image: var(--watermark-uri); mask-size: contain; -webkit-mask-size: contain; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; mask-position: center; -webkit-mask-position: center; z-index: 0; opacity: 0.25; pointer-events: none; }}
-            .portrait {{ width: 2.5in; height: 3.5in; padding: 16px; display: flex; flex-direction: column; }}
-            .landscape {{ width: 3.5in; height: 2.5in; transform: rotate(-90deg); padding: 6px 16px; display: flex; flex-direction: column; }}
-            .header, .header-divider, .content-wrapper {{ position: relative; z-index: 1; width: 100%; }}
-            .header {{ display: flex; align-items: center; gap: 12px; margin-bottom: 2px; padding: 0; }}
-            .content-wrapper {{ flex-grow: 1; overflow: hidden; display: flex; flex-direction: column; padding: 0; min-height: 0; }}
-            .icon {{ width: 34px; height: 34px; flex-shrink: 0; background-color: var(--primary); mask-image: var(--icon-uri); -webkit-mask-image: var(--icon-uri); mask-size: contain; -webkit-mask-size: contain; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; mask-position: center; -webkit-mask-position: center; }}
-            .title-box {{ flex-grow: 1; min-width: 0; display: flex; flex-direction: column; }}
-            .title {{ font-size: 12px; font-weight: bold; text-transform: uppercase; margin: 0; line-height: 1.1; color: var(--primary); word-wrap: break-word; }}
-            .meta {{ display: flex; justify-content: space-between; font-size: 8px; font-weight: bold; margin-top: 4px; color: var(--primary); }}
-            .meta span {{ min-width: 0; overflow-wrap: anywhere; }}
-            .content-inner {{ width: 100%; min-width: 0; height: max-content; overflow-wrap: anywhere; word-wrap: break-word; padding-bottom: 2px; }}
-            .content-inner p {{ margin: 0 0 0.4em 0; color: #111111; break-inside: auto; overflow-wrap: anywhere; }}
-            .card-list {{ margin: 0 0 0.4em 0; padding-left: 1.2em; color: #111111; }}
-            .card-nested {{ margin: 0 0 0.4em 0; color: #111111; break-after: avoid; }}
-            .card-strong {{ color: var(--primary); }}
-            
-            .card-table-block {{ display: block; width: 100%; max-width: 100%; break-inside: avoid; }}
-            .card-table {{ border-color: var(--primary); color: #111111; width: 100%; table-layout: auto; border-collapse: collapse; margin-bottom: 0.4em; }}
-            .card-table th, .card-table td {{ border-color: var(--primary); border: 1px solid; padding: 2px 4px; text-align: left; font-size: var(--cell-size, 0.9em) !important; font-family: var(--cell-font, inherit); min-width: 0; max-width: 100%; word-wrap: break-word; white-space: normal; vertical-align: top; }}
-            .card-table th {{ color: var(--primary); background-color: rgba(0,0,0,0.05); }}
-            .card-table.compact th, .card-table.compact td {{ padding-top: 1px; padding-bottom: 1px; }}
-            .card-table tr {{ break-inside: avoid; page-break-inside: avoid; }}
-            .card-table thead {{ display: table-row-group; break-after: avoid; }}
-            .card-table tbody tr:nth-child(even) {{ background-color: color-mix(in srgb, var(--primary) 10%, transparent); }}
-            
-            .auto-w {{ width: 1%; white-space: nowrap !important; }}  /* the fit script's setColumns knows these two widths */
-            .text-center {{ text-align: center !important; }}
-            .text-right {{ text-align: right !important; }}
-            .text-left {{ text-align: left !important; }}
-            .border-0 {{ border: none !important; }}
-            .col-2 {{ width: 16.666% !important; }}
-            
-            .header-divider {{ display: block; width: min(2in, 100%); max-width: 2in !important; height: 10px !important; flex-shrink: 0; margin: 6px auto; background-color: var(--primary); mask-image: var(--divider-uri); -webkit-mask-image: var(--divider-uri); mask-size: 100% 100%; -webkit-mask-size: 100% 100%; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; mask-position: center; -webkit-mask-position: center; }}
-            .icon.drawn, .header-divider.drawn {{ background-color: transparent; mask-image: none; -webkit-mask-image: none; }}
-            .icon.drawn > svg, .header-divider.drawn > svg {{ display: block; width: 100%; height: 100%; color: var(--primary); }}
-            .card.drawn-watermark::after {{ content: none; }}
-            .card > svg.watermark {{ position: absolute; top: 50%; left: 50%; width: 75%; height: 75%; transform: translate(-50%, -50%); color: var(--primary); z-index: 0; opacity: 0.25; pointer-events: none; }}
-            .card-footer {{ display: flex; flex-direction: column; margin-top: auto; padding-top: 6px; color: var(--primary); font-size: 8px; font-weight: bold; z-index: 1; border-top: 1px solid transparent; }}
-        </style>
-    </head><body>"""]
+    html_content = [_deck_head()]
 
+    card_slots = []
     CARDS_PER_PAGE = 9
     for i in range(0, len(condensed_items), CARDS_PER_PAGE):
         chunk = condensed_items[i:i + CARDS_PER_PAGE]
-        html_content.append('<div class="page">')
         for item in chunk:
             oc = item.get('layout', 'portrait')
             cols = item.get('cols', [item.get('entries', [])])
@@ -1110,7 +1294,7 @@ def generate_html(payload, output_html_path=None, document_only=False):
                     bg_uri = load_svg_as_data_uri(f"{bg_name}.svg", force_stretch=True)
                     if not bg_uri: bg_uri = ""
             
-            html_content.append(f"""
+            card_slots.append(f"""
             <div class="card-slot">
                 <div class="card {oc}{' drawn-watermark' if watermark_svg else ''}" style="--primary: {pc}; --bg: {bc}; --icon-uri: url('{iur}'); --watermark-uri: url('{wur}'); --bg-uri: url('{bg_uri}'); --divider-uri: url('{div_uri}');">
                     <div class="header">
@@ -1132,162 +1316,12 @@ def generate_html(payload, output_html_path=None, document_only=False):
                     </div>{watermark_svg}
                 </div>
             </div>""")
-        html_content.append('</div>')
-
-    html_content.append("""
-        <script>
-            window.onload = async function() {
-                const MAX_BODY_SIZE = __MAX_BODY_SIZE__;
-                const VALID_SIZES = [11.5, 11.25, 11.0, 10.75, 10.5, 10.25, 10.0, 9.75, 9.5, 9.25, 9.0, 8.75, 8.5, 8.25, 8.0, 7.75, 7.5, 7.25, 7.0, 6.75, 6.5, 6.25, 6.0, 5.75, 5.5, 5.25, 5.0, 4.75, 4.5].filter(size => size <= MAX_BODY_SIZE);
-                const MIN_SIZE = VALID_SIZES[VALID_SIZES.length - 1]; 
-                // Every font size is a whole number of quarter pixels, rounded down. They are the only
-                // sizes that Windows and Android draw alike: Chromium cuts a font size to 1/100 px and
-                // Android's text engine then cuts it to 1/64 px (9.88px is drawn at 9.875px there), which
-                // moved letters apart between the two platforms. Rounding down keeps the title, the type
-                // line, the footer and table cells within the room they had.
-                const snap = (size) => Math.floor(size * 4 + 1e-6) / 4;
-                // Each size has its own Open Sans family whose line metrics are fixed for that size
-                // (the app's font stylesheet defines them; see render_assets.font_css), so Android
-                // puts every baseline where Windows does. A browser that shows the deck with Google's
-                // own stylesheet has no such families and uses plain Open Sans.
-                const face = (size) => "'Open Sans " + size + "px', 'Open Sans', sans-serif";
-                await Promise.all([...document.fonts].filter(item => /Open Sans [0-9]/.test(item.family)).map(item => item.load().catch(() => null)));
-                // Table columns. The browser works their widths out in fractions and then rounds, and
-                // Chromium versions round differently: the desktop exporter's and an older Android
-                // WebView disagree by 1/64 px on some tables, which moves every letter in them. So the
-                // columns are set here, by the arithmetic the browser uses (the CSS width distribution)
-                // on what every version measures alike: the table's width, each column's width with
-                // nothing wrapped, the width of its widest wrapped line, and the padding and borders
-                // around it. (A column's narrowest width is not asked of the browser, because versions
-                // round that differently too.) Each width is
-                // rounded down to 1/64 px and the last column that takes up slack gets the rest, as in
-                // the desktop exporter's Chromium, whose tables this leaves as they were. A table whose
-                // widths the arithmetic does not reproduce, or that does not come out as set, is left
-                // to the browser.
-                const sum = (values) => values.reduce((total, value) => total + value, 0);
-                const lines = document.createRange();
-                const textWidth = (cell) => {
-                    let left = Infinity, right = -Infinity;
-                    lines.selectNodeContents(cell);
-                    for (const box of lines.getClientRects()) if (box.width) { left = Math.min(left, box.left); right = Math.max(right, box.right); }
-                    return right > left ? right - left : 0;
-                };
-                // Per column: the first cell that spans only it, that cell's width, and the widest text in such cells.
-                const measureColumns = (table) => {
-                    const first = [], cells = [], text = [];
-                    for (const row of table.rows) { let index = 0; for (const cell of row.cells) {
-                        if (cell.colSpan === 1) { if (!first[index]) { first[index] = cell; cells[index] = cell.getBoundingClientRect().width; } text[index] = Math.max(text[index] || 0, textWidth(cell)); }
-                        index += cell.colSpan; } }
-                    const count = Math.max(0, ...[...table.rows].map(row => sum([...row.cells].map(cell => cell.colSpan))));
-                    for (let index = 0; index < count; index++) if (!first[index]) return null;
-                    return count ? {first, cells, text} : null;
-                };
-                // What a cell is wider than its content by: its padding and its share of the borders.
-                const ruler = document.createElement('div');
-                const around = (cell) => { cell.append(ruler); const width = cell.getBoundingClientRect().width - ruler.getBoundingClientRect().width; ruler.remove(); return width; };
-                const share = (total, low, high, percent) => {
-                    const wanted = low.map((value, index) => percent[index] ? Math.max(value, percent[index] / 100 * total) : value);
-                    if (total <= sum(low)) return low.slice();
-                    if (total <= sum(wanted)) return low.map((value, index) => value + (wanted[index] - value) * (total - sum(low)) / (sum(wanted) - sum(low)));
-                    const top = high.map((value, index) => percent[index] ? wanted[index] : value);
-                    if (total <= sum(top)) return wanted.map((value, index) => value + (top[index] - value) * (total - sum(wanted)) / (sum(top) - sum(wanted)));
-                    const flexible = sum(high.filter((value, index) => !percent[index])), excess = total - sum(top);
-                    return top.map((value, index) => value + (flexible ? (percent[index] ? 0 : excess * high[index] / flexible) : excess * percent[index] / sum(percent)));
-                };
-                const releaseColumns = (table) => { table.querySelectorAll(':scope > colgroup.fitted-columns').forEach(group => group.remove()); table.style.removeProperty('table-layout'); };
-                const setColumns = (table) => {
-                    releaseColumns(table);
-                    const natural = measureColumns(table), kept = table.style.width;
-                    if (!natural) return;
-                    const extra = natural.first.map(around);
-                    table.style.width = 'max-content'; const unwrapped = measureColumns(table);
-                    table.style.width = 'min-content'; const wrapped = measureColumns(table);
-                    table.style.width = kept;
-                    const high = unwrapped.cells, low = wrapped.text.map((value, index) => value + extra[index]);
-                    // The widths the stylesheet gives the .auto-w and .col-2 cells, in percent.
-                    const percent = high.map(() => 0);
-                    for (const row of table.rows) { let index = 0; for (const cell of row.cells) {
-                        if (cell.colSpan === 1) { if (cell.matches('.auto-w')) percent[index] = Math.max(percent[index], 1); if (cell.matches('.col-2')) percent[index] = Math.max(percent[index], 16.666); }
-                        index += cell.colSpan; } }
-                    const total = sum(natural.cells), widths = share(total, low, high, percent).map(value => Math.floor(value * 64 + 1e-9) / 64);
-                    const last = percent.lastIndexOf(0) < 0 ? widths.length - 1 : percent.lastIndexOf(0);
-                    widths[last] = 0; widths[last] = total - sum(widths);
-                    // The browser's own widths are these to within its rounding; anything further off is a table this arithmetic does not describe.
-                    if (widths.some((value, index) => Math.abs(value - natural.cells[index]) > 3 / 64)) return;
-                    const group = document.createElement('colgroup'); group.className = 'fitted-columns';
-                    for (const value of widths) { const column = document.createElement('col'); column.style.width = value + 'px'; group.append(column); }
-                    table.prepend(group); table.style.tableLayout = 'fixed';
-                    if (measureColumns(table).cells.some((value, index) => Math.abs(value - widths[index]) > 0.001)) releaseColumns(table);
-                };
-                // Only where one CSS pixel is one device pixel, as in both PDF exporters: elsewhere the browser rounds to other fractions.
-                const exactPixels = window.devicePixelRatio === 1 && (parseFloat(getComputedStyle(document.documentElement).zoom) || 1) === 1;
-                // Where a card's search starts: the size the last card of the same orientation settled on.
-                const settled = {};
-                let lastSettled = 0;
-                document.querySelectorAll('.card').forEach(card => {
-                    const wrapper = card.querySelector('.content-wrapper'), inner = card.querySelector('.content-inner'), header = card.querySelector('.header'), divider = card.querySelector('.header-divider'), title = card.querySelector('.title'), meta = card.querySelector('.meta'), icon = card.querySelector('.icon'), footer = card.querySelector('.card-footer');
-                    if (!wrapper || !inner) return;
-                    const enlarged = [...card.querySelectorAll('.card-footer [style*="font-size: 1.4em"]')];
-                    const isLandscape = card.classList.contains('landscape');
-                    // A landscape card is measured upright. A transform moves a box without laying anything
-                    // out again, so the card stays upright for the whole fit and is turned back at the end.
-                    if (isLandscape) card.style.setProperty('transform', 'none', 'important');
-                    const isOverflowing = () => {
-                        let overflows = inner.scrollHeight > wrapper.clientHeight || inner.scrollWidth > wrapper.clientWidth;
-                        if (!overflows) {
-                            const wRect = wrapper.getBoundingClientRect(), tables = inner.querySelectorAll('.card-table-block');
-                            for (let i = 0; i < tables.length; i++) {
-                                const tRect = tables[i].getBoundingClientRect();
-                                if (tRect.bottom > wRect.bottom + 1.5 || tables[i].scrollWidth > tables[i].clientWidth + 1.5) { overflows = true; break; }
-                            }
-                        }
-                        return overflows;
-                    };
-                    const applySize = (size) => {
-                        const ratio = (size - MIN_SIZE) / (11.5 - MIN_SIZE);
-                        const small = snap(Math.max(size * 0.70, 6.3));
-                        inner.style.setProperty('font-size', size + 'px', 'important');
-                        inner.style.setProperty('font-family', face(size));
-                        inner.style.setProperty('--cell-size', snap(size * 0.9) + 'px');
-                        inner.style.setProperty('--cell-font', face(snap(size * 0.9)));
-                        inner.style.setProperty('line-height', (1.1 + ratio * 0.25).toFixed(2), 'important');
-                        if (footer) { footer.style.setProperty('font-size', small + 'px', 'important'); footer.style.setProperty('font-family', face(small)); enlarged.forEach(mark => { mark.style.setProperty('font-size', snap(small * 1.4) + 'px'); mark.style.setProperty('font-family', face(snap(small * 1.4))); }); }
-                        if (title) { title.style.setProperty('font-size', snap(Math.max(size * 1.04, 7)) + 'px', 'important'); title.style.setProperty('font-family', face(snap(Math.max(size * 1.04, 7)))); title.style.setProperty('line-height', (0.95 + ratio * 0.15).toFixed(2), 'important'); }
-                        if (meta) { meta.style.setProperty('font-size', small + 'px', 'important'); meta.style.setProperty('font-family', face(small)); meta.style.setProperty('margin-top', (ratio * 4).toFixed(1) + 'px', 'important'); }
-                        if (icon) { icon.style.setProperty('width', Math.max(size * 2.9, 12) + 'px', 'important'); icon.style.setProperty('height', Math.max(size * 2.9, 12) + 'px', 'important'); }
-                        if (header) { header.style.setProperty('gap', Math.max(size * 1.0, 2) + 'px', 'important'); header.style.setProperty('margin-bottom', (ratio * 2).toFixed(1) + 'px', 'important'); }
-                        if (divider) { divider.style.setProperty('height', (3 + ratio * 7).toFixed(1) + 'px', 'important'); divider.style.setProperty('margin', (0.5 + ratio * 5.5).toFixed(1) + 'px auto', 'important'); }
-                    };
-                    const tables = exactPixels ? [...inner.querySelectorAll('table.card-table')] : [];
-                    tables.forEach(releaseColumns);
-                    // The largest size that fits. Larger text never fits where smaller text overflowed, so
-                    // any search that brackets the change from overflowing to fitting finds the size a walk
-                    // down from the largest would. It starts at the size the last card of the same orientation
-                    // settled on (such cards are much alike), doubles its steps outward until the change is
-                    // bracketed, then halves the bracket: 3.4 layouts a card instead of 7 for the walk.
-                    const fits = (index) => { applySize(VALID_SIZES[index]); return !isOverflowing(); };
-                    const count = VALID_SIZES.length;
-                    const guess = settled[isLandscape] ?? lastSettled;
-                    let low, high, reach = 1;   // VALID_SIZES[low] overflows (-1: none known), VALID_SIZES[high] fits (count: none)
-                    if (fits(guess)) {
-                        low = -1; high = guess;
-                        while (high - reach >= 0) { const probe = high - reach; if (fits(probe)) { high = probe; reach *= 2; } else { low = probe; break; } }
-                    } else {
-                        low = guess; high = count;
-                        while (low + reach < count) { const probe = low + reach; if (fits(probe)) { high = probe; break; } low = probe; reach *= 2; }
-                    }
-                    while (high - low > 1) { const middle = (low + high) >> 1; if (fits(middle)) high = middle; else low = middle; }
-                    let step = high;
-                    settled[isLandscape] = lastSettled = Math.min(step, count - 1);
-                    applySize(VALID_SIZES[Math.min(step, VALID_SIZES.length - 1)]);
-                    const setAllColumns = () => tables.forEach(setColumns);
-                    if (tables.length) setAllColumns();
-                    // Set columns are the browser's own to within 1/64 px. Should that ever push a card over, smaller sizes are tried with their columns set.
-                    while (tables.length && isOverflowing() && ++step < VALID_SIZES.length) { tables.forEach(releaseColumns); applySize(VALID_SIZES[step]); setAllColumns(); }
-                    if (isLandscape) card.style.removeProperty('transform');
-                });
-            };
-        </script></body></html>""".replace('__MAX_BODY_SIZE__', str(card_layout.MAX_FONT)))
+    if items_slice is not None:
+        # Only this slice's cards, rendered: deck_build joins every slice's in order (assemble_document).
+        return {'card_slots': card_slots, 'card_count': len(condensed_items),
+                'item_count': unique_item_count, 'type_counts': type_counts}
+    html_content.extend(page_markup(card_slots))
+    html_content.append(_deck_script())
     
     result = {
         "card_count": len(condensed_items),
