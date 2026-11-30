@@ -284,10 +284,16 @@ _PIECE = re.compile(rb'\((?:\\.|[^\\()])*\)|<(?!<)[0-9A-Fa-f\s]*>|(?<![\d.+-])(\
 _STREAM = re.compile(rb'\s*stream\r?\n')
 
 
+_DELIMITER = re.compile(rb'[()<>\[\]]')
+
+
 def _value_end(data, start):
     """Index just past the dictionary or array that opens at data[start]."""
     depth, index = 0, start
     while True:
+        # Only delimiters change the depth; everything between them is skipped at once.
+        found = _DELIMITER.search(data, index)
+        index = found.start() if found else len(data)
         character = data[index:index + 1]
         if character == b'(':
             index = _PIECE.match(data, index).end()
