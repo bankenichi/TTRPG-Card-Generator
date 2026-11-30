@@ -92,25 +92,44 @@ def _allowed_start_tag(text):
         _safe_attribute(name, value) for name, value in _ATTRIBUTE_RE.findall(tag.group(2)))
 
 
+# Start tags already matched and allowed, as written. From a "<" not followed by "/", the text up to
+# the first ">" is in here only if _START_TAG matches exactly that text there as well: no part of the
+# pattern but its last ">" can match a ">" outside quotes, and an allowed tag with a ">" inside quotes
+# is never looked up (the text up to its first ">" is not the tag). So a hit skips the pattern, which
+# otherwise reads every long drawing (an SVG path) again on every card.
+_allowed_texts = set()
+
+
 def sanitize_card_html(markup):
     out = []
+    append = out.append
     position = 0
     while True:
         start = markup.find('<', position)
         if start < 0:
-            out.append(markup[position:])
+            append(markup[position:])
             return ''.join(out)
-        out.append(markup[position:start])
-        tag = _END_TAG.match(markup, start)
+        append(markup[position:start])
+        if markup.startswith('/', start + 1):
+            tag = _END_TAG.match(markup, start)
+        else:
+            close = markup.find('>', start)
+            if close > 0 and markup[start:close + 1] in _allowed_texts:
+                append(markup[start:close + 1])
+                position = close + 1
+                continue
+            tag = None
         if not (tag and tag.group(1).lower() in CARD_TAGS):
             tag = _START_TAG.match(markup, start)
             if tag and not _allowed_start_tag(tag.group(0)):
                 tag = None
+            elif tag and len(_allowed_texts) < 1 << 16:
+                _allowed_texts.add(tag.group(0))
         if tag:
-            out.append(tag.group(0))
+            append(tag.group(0))
             position = tag.end()
         else:
-            out.append('&lt;')
+            append('&lt;')
             position = start + 1
 
 

@@ -175,8 +175,12 @@ class WorkbenchTest(unittest.TestCase):
             path.write_text(head + ''.join(sheets) + tail, encoding='utf-8')
             manifest = write_batches(path)
             self.assertEqual(len(manifest['files']), 43)
+            # Byte for byte, but for the deck script's first lines, which put shared artwork back as the page
+            # loads (deck_output.share_art; these sheets have none, so they are as they were).
+            from deck_output import ART_SCRIPT
             for name, sheet in zip(manifest['files'], sheets):
-                self.assertEqual(Path(folder, name).read_text(encoding='utf-8'), head + sheet + tail)
+                self.assertEqual(Path(folder, name).read_text(encoding='utf-8'),
+                                 head + sheet + tail.replace('<script>', '<script>' + ART_SCRIPT, 1))
             self.assertIn('window.DECK_VIEWER=', path.read_text(encoding='utf-8'))
             self.assertNotIn('Previous batch', path.read_text(encoding='utf-8'))
 

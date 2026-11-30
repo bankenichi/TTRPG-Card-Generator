@@ -4,37 +4,37 @@
   "backgrounds": [
     {
       "svg": "card-back-2.svg",
-      "svg_sha256": "6825a5d08181915af7dbbaf50bb5f3939719e13486e650cb5cd8bae61c6292c0",
+      "svg_sha256": "fe7cd2c9ea70dc6e12d394a0271a0d72221b9dac20388e9f7b67f5ac6d4ba387",
       "matte": "#d4c28e",
       "radius": null,
       "plates": {
         "234x330": {
           "file": "card-back-2-234x330.jpg",
-          "sha256": "b64c29664b48933449fe3d6643754d2bebb69322a9026677f4817f0d71d75ba4"
+          "sha256": "4a09f6ca6a39896845355a80ebd838b94a28f66632d095aa0b8541e16603ce9e"
         }
       }
     },
     {
       "svg": "card-back-3.svg",
-      "svg_sha256": "87b8ea4bfaeb973cd90cacad6a82269baba5116cac0504e466711b031e4224a6",
+      "svg_sha256": "d4eda07b7561ec01aaebd88a8a4efa5c3175bc62a8b881119113e330f542d09d",
       "matte": "#e8c060",
       "radius": null,
       "plates": {
         "234x330": {
           "file": "card-back-3-234x330.jpg",
-          "sha256": "b3e71856154b330e435ec3a2092032868c717dff3431296ddb880d25bab5577f"
+          "sha256": "d7c5d58236b4355bd4cdb87c1bcee0db5fcdcf6cdab59a119e10489af0b84402"
         }
       }
     },
     {
       "svg": "card-back.svg",
-      "svg_sha256": "eb1d2c32b570dcc7ef79637fc237d54da2723414093d17a3160258e55d9399e7",
+      "svg_sha256": "38e1ef37078db9191ce349d228a4c06b506ec1f04a7a873475e5722fd2259323",
       "matte": "#dfc882",
       "radius": null,
       "plates": {
         "234x330": {
           "file": "card-back-234x330.jpg",
-          "sha256": "39666b95f9262cec34be7af54a13e1a76b1c836ac941540fa4958349d36c832e"
+          "sha256": "4384f6ab891ee82f490717439d361288bfc4d562d73bfd183d588048c2749db0"
         }
       }
     },

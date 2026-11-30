@@ -321,6 +321,13 @@ def _answer_fonts(route):
     else:route.abort()
 
 
+def _without_fit_on_load(document):
+    """The deck's script fits its cards as the page loads (for the viewer). The exporter fits them itself
+    (FIT_CARDS, which calls the same function as window.fitCards, with the first guess), so the export page
+    does not fit them twice: the sizes found are the same, a quarter of the time per sheet is saved."""
+    return document.replace('window.onload = async function()','window.fitCards = async function()',1)
+
+
 def _draw_sheets(page,count):
     """What pdf_draw.js writes for the page's sheets, or None when Chromium has to print them (see pdf_writer)."""
     from pdf_writer import RUN_SCRIPT,draw_script
@@ -373,7 +380,7 @@ def _render_sheets(job, progress=None):
                     for count,document in _sheet_groups(job,job.get('group_sheets',PRINT_GROUP_SHEETS)):
                         if job.get('owner') and not _pid_running(job['owner']):
                             raise RuntimeError('The export was stopped')
-                        page.set_content(document,wait_until='load',timeout=120000)
+                        page.set_content(_without_fit_on_load(document),wait_until='load',timeout=120000)
                         page.add_style_tag(content=PRINT_SHEET_CSS+('html{zoom:%d}'%zoom if zoom!=1 else ''))
                         page.evaluate(FIT_CARDS)
                         overflow=page.evaluate(CHECK_OVERFLOW)

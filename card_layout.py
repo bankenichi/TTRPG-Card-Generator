@@ -71,8 +71,9 @@ def shrink_ratio(size):
     return (size - SCALE_SMALLEST) / (SCALE_LARGEST - SCALE_SMALLEST)
 
 
+@lru_cache(maxsize=None)
 def line_height(size):
-    """Body line height in px, as the fit script sets it."""
+    """Body line height in px, as the fit script sets it (kept per size: asked for every block at every size)."""
     return round(1.1 + shrink_ratio(size) * 0.25, 2) * size
 
 
@@ -98,6 +99,12 @@ _ITALIC_TAGS = {'i', 'em'}
 # that fit in both, so by default it takes the wider of the two for each word.
 WIDTH_MODEL = 'widest'  # 'widest', 'linear' or 'hinted'
 _hinted_words = {}
+# Font units of every piece of text measured so far, one table per face: the same words recur all through a library.
+_piece_units = ({}, {}, {})
+# word_widths of markup at a size, kept: table cells and card frames repeat the same text on item after item.
+_width_memo = {}
+# TextBlock line counts by (parts, bold, size, width left): paragraphs recur too.
+_lines_memo = {}
 
 
 def measure_words(markup, bold=False, upper=False):
@@ -113,7 +120,7 @@ def measure_words(markup, bold=False, upper=False):
     return list(_measured_words(markup, bool(bold), bool(upper)))
 
 
-@lru_cache(maxsize=1 << 15)
+@lru_cache(maxsize=1 << 17)   # a full library has some 60,000 distinct texts, each measured at several sizes
 def _measured_words(markup, bold, upper):
     words = []
     state = {'bold': 1 if bold else 0, 'italic': 0, 'space': False}
@@ -129,9 +136,12 @@ def _measured_words(markup, bold, upper):
                 state['space'] = True
                 continue
             face = 1 if state['bold'] else 2 if state['italic'] else 0
-            table = _FACES[face]
+            known = _piece_units[face]
             for index, piece in enumerate(_SOFT_BREAK.split(part)):
-                units = sum(table.get(char, _FALLBACK) for char in piece)
+                units = known.get(piece)
+                if units is None:
+                    table = _FACES[face]
+                    units = known[piece] = sum(table.get(char, _FALLBACK) for char in piece)
                 if index == 0 and words and not state['space'] and words[-1][1] == face:
                     glue, _, previous, width = words[-1]
                     words[-1] = (glue, face, previous + piece, width + units)
@@ -172,21 +182,44 @@ def word_widths(words, size):
     scale = size / _UNITS
     linear, hinted = WIDTH_MODEL != 'hinted', WIDTH_MODEL != 'linear'
     space = max(_SPACE * scale if linear else 0, int(_SPACE * pixels / _UNITS + 0.5) if hinted else 0)
-    result = []
     # The hinted widths of this pixel size, one cache per face, looked up once per call:
     # this runs for every word of every block at every size the planner tries.
-    caches = [_hinted_words.setdefault((face, pixels), {}) for face in range(len(_FACES))] if hinted else None
-    for glue, face, text, units in words:
-        if hinted:
-            hinted_width = caches[face].get(text)
-            if hinted_width is None:
-                hinted_width = _hinted(face, text, pixels)
-        width = max(units * scale if linear else 0, hinted_width if hinted else 0)
+    if hinted:
+        caches = [_hinted_words.setdefault((face, pixels), {}) for face in range(len(_FACES))]
+        hints = [caches[face].get(text) for _, face, text, _ in words]
+        if None in hints:
+            hints = [_hinted(face, text, pixels) if hint is None else hint for (_, face, text, _), hint in zip(words, hints)]
+        if linear:
+            widths = [max(units * scale, hint) for (_, _, _, units), hint in zip(words, hints)]
+        else:
+            widths = [max(0, hint) for hint in hints]
+    else:
+        widths = [max(units * scale, 0) for _, _, _, units in words]
+    result = []
+    append = result.append
+    for (glue, _, _, _), width in zip(words, widths):
         if glue is None and result:
             result[-1] = (result[-1][0], result[-1][1] + width)
         else:
-            result.append((space if glue else 0.0, width))
+            append((space if glue else 0.0, width))
     return result
+
+
+def markup_widths(markup, size, bold=False, upper=False):
+    """word_widths(measure_words(markup, bold, upper), size) as a tuple, kept for the next time it is asked."""
+    key = (markup, size, bool(bold), bool(upper), WIDTH_MODEL)
+    widths = _width_memo.get(key)
+    if widths is None:
+        if len(_width_memo) >= 1 << 18:
+            _width_memo.clear()
+        widths = _width_memo[key] = tuple(word_widths(_measured_words(markup, bool(bold), bool(upper)), size))
+    return widths
+
+
+def markup_width(markup, size, bold=False, upper=False):
+    """text_width(measure_words(markup, bold, upper), size)."""
+    widths = markup_widths(markup, size, bold, upper)
+    return sum(glue + width for glue, width in widths) - (widths[0][0] if widths else 0)
 
 
 def count_lines(widths, limit):
@@ -253,11 +286,14 @@ class TextBlock:
                  heading=False, splittable=False, segments=False):
         self.entry = entry
         parts = _BLOCK_END.split(markup) if segments else [markup]
-        self.segments = [words for words in (measure_words(part, bold=bold) for part in parts) if words]
-        self.empty = not self.segments
+        # The parts that hold words (segments), measured at each size as markup_widths keeps them.
+        self.parts = tuple(part for part in parts if _measured_words(part, bool(bold), False))
+        self.bold = bool(bold)
+        self.segments = len(self.parts)
+        self.empty = not self.parts
         self.indent, self.bullet, self.top, self.bottom = indent, bullet, top, bottom
         self.heading, self.splittable = heading, splittable
-        self._widths, self._pieces = {}, {}
+        self._pieces = {}
 
     def lead(self, size):
         return self.top * size
@@ -270,11 +306,15 @@ class TextBlock:
         return max(room, size)
 
     def lines(self, width, size):
-        widths = self._widths.get(size)
-        if widths is None:
-            widths = self._widths[size] = [word_widths(words, size) for words in self.segments]
         limit = self.text_limit(width, size)
-        return max(sum(count_lines(segment, limit) for segment in widths), 1)
+        # The same paragraph recurs all through a library (reprints, shared traits), at the same sizes and widths.
+        key = (self.parts, self.bold, size, limit, WIDTH_MODEL)
+        count = _lines_memo.get(key)
+        if count is None:
+            if len(_lines_memo) >= 1 << 18:
+                _lines_memo.clear()
+            count = _lines_memo[key] = max(sum(count_lines(markup_widths(part, size, self.bold), limit) for part in self.parts), 1)
+        return count
 
     def pieces(self, width, size):
         key = (width, size)
@@ -283,9 +323,9 @@ class TextBlock:
             count, line = self.lines(width, size), line_height(size)
             level = CARD_BREAK if self.splittable else COLUMN_BREAK
             # A column or card never keeps fewer than two lines of a paragraph.
-            if len(self.segments) > 1:
+            if self.segments > 1:
                 # Nested paragraphs each add their own bottom margin.
-                pieces = [(count * line + 0.4 * size * (len(self.segments) - 1), CARD_BREAK, 0)]
+                pieces = [(count * line + 0.4 * size * (self.segments - 1), CARD_BREAK, 0)]
             elif count < 4:
                 pieces = [(count * line, CARD_BREAK, 0)]
             else:
@@ -304,7 +344,7 @@ class TableBlock:
         from card_engine import get_cell_text
         self.entry = entry
         name = clean_tags(entry.get('name') or entry.get('caption') or '').strip()
-        self.caption = measure_words(name, bold=True) if name else None
+        self.caption = name if name and _measured_words(name, True, False) else None
         styles = [str(style or '').split() for style in entry.get('colStyles', [])]
         labels = entry.get('colLabels', [])
         self.header = [self._cell(clean_tags(str(label)), True) for label in labels] if labels else None
@@ -323,7 +363,7 @@ class TableBlock:
 
     @staticmethod
     def _cell(text, bold):
-        return measure_words(text, bold=bold), len(text) < 10
+        return (text, bold), len(text) < 10
 
     def lead(self, size):
         return 6.0 if self.caption else 0.0
@@ -334,7 +374,7 @@ class TableBlock:
         if rows is None:
             cell_size = _TABLE_FONT * size
             rows = self._cell_widths[size] = [
-                [(word_widths(words, cell_size), nowrap) for words, nowrap in row]
+                [(markup_widths(text, cell_size, bold), nowrap) for (text, bold), nowrap in row]
                 for row in ([self.header] if self.header else []) + self.rows]
         return rows
 
@@ -391,7 +431,7 @@ class TableBlock:
                 heights.append(lines * line + (2.0 if self.compact else 4.0) + self.rule)
             first = self.rule
             if self.caption:
-                first += max(count_lines(word_widths(self.caption, size), width), 1) * line_height(size) + 0.4 * size
+                first += max(count_lines(markup_widths(self.caption, size, True), width), 1) * line_height(size) + 0.4 * size
             if self.header:
                 first += heights.pop(0)
             heights = heights or [0.0]
@@ -579,21 +619,21 @@ class Frame:
     """The fixed parts of one item's cards: title, badges and footer."""
 
     def __init__(self, name, badge, meta_left, meta_right, footer_rows):
-        self.title = {False: measure_words(name, bold=True, upper=True),
-                      True: measure_words(name + ' 8/8', bold=True, upper=True)}
-        self.badge = measure_words(badge, bold=True, upper=True)
-        self.meta = [measure_words(text, bold=True) for text in (meta_left, meta_right) if text]
+        # All in bold; the title and badge in capitals. Kept as markup: markup_widths measures it at each size.
+        self.title = {False: name, True: name + ' 8/8'}
+        self.badge = badge
+        self.meta = [text for text in (meta_left, meta_right) if text]
         self.footer = []
         for texts, margin in footer_rows:
             # Some prices use an enlarged symbol, which makes that row taller.
             enlarged = max([1.0] + [float(value) for text in texts for value in _EM_SIZE.findall(str(text))])
-            self.footer.append(([measure_words(str(text), bold=True) for text in texts if text], enlarged, margin))
+            self.footer.append(([str(text) for text in texts if text], enlarged, margin))
         self._room, self._usable = {}, {}
 
     @staticmethod
     def _row_lines(spans, size, room):
         """Lines taken by a row of text spans pushed to opposite edges."""
-        return max(1, math.ceil(sum(text_width(words, size) for words in spans) / room))
+        return max(1, math.ceil(sum(markup_width(text, size, True) for text in spans) / room))
 
     def height(self, layout, size, split):
         """Height in px of everything on the card that is not rules text."""
@@ -603,8 +643,8 @@ class Frame:
         title_size = max(size * 1.04, 7)
         small = max(size * 0.70, SMALL_PRINT)
         box = width - icon - max(size, 2)
-        title_room = max(box - 8 - text_width(self.badge, title_size), title_size)
-        title_lines = max(count_lines(word_widths(self.title[split], title_size), title_room), 1)
+        title_room = max(box - 8 - markup_width(self.badge, title_size, True, True), title_size)
+        title_lines = max(count_lines(markup_widths(self.title[split], title_size, True, True), title_room), 1)
         title_box = (title_lines * title_size * round(0.95 + ratio * 0.15, 2) + round(ratio * 4, 1)
                      + self._row_lines(self.meta, small, box) * small * _LINE_NORMAL)
         header = max(icon, title_box) + round(ratio * 2, 1)

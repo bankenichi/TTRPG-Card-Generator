@@ -102,13 +102,17 @@ def label_sources(document,labels=None,data_root=None):
 # would rewrite outside the blocks) sends the deck down the whole-document route instead.
 _META_OPEN='<div class="meta">'
 _SCRIPTS=re.compile(r'<(script|style)\b[^>]*>.*?</\1\s*>',re.S|re.I)
-_REWRITTEN=re.compile(r'&(?![A-Za-z][A-Za-z0-9]*;|#[0-9]+;|#[xX][0-9A-Fa-f]+;)|</[A-Za-z][^>]*\s>|</[A-Za-z]*[A-Z]')
+_REWRITTEN=re.compile(r'</[A-Za-z][^>]*\s>|</[A-Za-z]*[A-Z]')
+# An "&" that starts no character reference ("D&D"). The parser reads "&D" as a reference and writes
+# it back as "&D;", which a browser shows as text: "D&D; community". Such an "&" is kept as written.
+_BARE_AMPERSAND=re.compile(r'&(?![A-Za-z][A-Za-z0-9]*;|#[0-9]+;|#[xX][0-9A-Fa-f]+;)')
 
 
 def _label_meta_blocks(document,labels):
     # Outside the blocks the whole-document parser re-emits everything verbatim except a few
-    # spellings it normalizes (a bare "&", an upper-case or spaced end tag); a deck with any of
-    # them takes that route, so the result is the same.
+    # spellings it normalizes (an upper-case or spaced end tag); a deck with any of them takes
+    # that route, so the result is the same. A bare "&" it would spoil (see _BARE_AMPERSAND) is
+    # kept as it is outside the blocks, and written "&amp;" inside them, which shows the same.
     # The deck's own fit <script> (and <style>) are passed through verbatim by that parser as well.
     markup=_SCRIPTS.sub('',document)
     if _REWRITTEN.search(markup):return None
@@ -122,7 +126,7 @@ def _label_meta_blocks(document,labels):
         block=document[start:end]
         if '<div' in block[len(_META_OPEN):]:return None
 
-        parser=_SourceLabels(labels);parser.feed(block);parser.close()
+        parser=_SourceLabels(labels);parser.feed(_BARE_AMPERSAND.sub('&amp;',block));parser.close()
         if parser.capture or parser.stack:return None
         pieces.append(document[position:start]);pieces.append(''.join(parser.output))
         changed+=parser.changed;used.update(parser.used);position=end
