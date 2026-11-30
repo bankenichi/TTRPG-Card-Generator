@@ -95,23 +95,55 @@ def reviewed(state):
     return set(state)=={'/ca','/BM'} and state['/BM']=='/Normal' and 0<float(state['/ca'])<1
 
 
+PREFIX=re.compile(rb'(?<!\S)'+NUMBER+SPACE+NUMBER+SPACE+NUMBER+rb' rg\n/[A-Za-z0-9]+ gs\n')
+
+
+def _blocks(raw):
+    """BLOCK.finditer(raw), without trying every byte of a long stream. Every block holds
+    " rg\n/", and its colour (three numbers before "rg") sits on that line: the one place a
+    block can start is found there, and BLOCK is tried at that place alone. Blocks are found
+    in order and do not overlap, as finditer finds them."""
+    position=0
+    while True:
+        hit=raw.find(b' rg\n/',position)
+        if hit<0:return
+        line=max(position,raw.rfind(b'\n',0,hit)+1)
+        prefix=PREFIX.search(raw,line)
+        match=BLOCK.match(raw,prefix.start()) if prefix is not None and prefix.start()<=hit else None
+        if match is None:
+            position=hit+1
+            continue
+        yield match
+        position=match.end()
+
+
+def _last_path_operator(raw,start):
+    """The last path operator that starts before `start`, or None. A block starts after white
+    space, so no operator runs across `start`: one found in a window just before it is the one a
+    search of the whole stream would end on. A page has thousands of path operators and a few
+    blocks, so only the bytes before each block are searched, widening until one is found."""
+    window,low=1024,start
+    while True:
+        low=max(0,low-window)
+        last=None
+        for last in PATH_OPERATOR.finditer(raw,low,start):pass
+        if last is not None or low==0:return last
+        window*=4
+
+
 def positional(raw,states):
     """Join fills by position; None when the stream needs the parsed route."""
-    from bisect import bisect_left
     source=raw
     raw=LIGATURE.sub(lambda match:b' '*len(match.group()),source)        # same length: positions are unchanged
     if HIDING_PLACE.search(raw) or not raw.count(b'[')==raw.count(b']')==len(PLAIN_ARRAY.findall(raw)):return None
-    path_at=[];opens=[]
-    for match in PATH_OPERATOR.finditer(raw):
-        path_at.append(match.start());opens.append(match.group(1) is not None)
     pieces=[];end=0;total=0
-    for match in BLOCK.finditer(raw):
+    for match in _blocks(raw):
         start=match.start()
         before=raw[max(0,start-40):start].rstrip()
         if before and not OPERATOR_BEFORE.search(before):return None        # operands in front of the colour
         if start>40 and not before:return None
-        last=bisect_left(path_at,start)-1
-        if last>=0 and opens[last]:return None                               # a path is still open
+        last=_last_path_operator(raw,start)
+        if last is not None and last.group(1) is not None:return None       # a path is still open
         if MORE_RECTANGLES.match(raw,match.end()):return None               # the run continues in another spelling
         if not reviewed(states.get(STATE_NAME.search(match['prefix']).group(1).decode('ascii'))):continue
         rectangles,count=combine(match['rectangles'])

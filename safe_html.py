@@ -1,6 +1,7 @@
 """Small formatting allowlist for imported prose, never executable markup."""
 from html import escape
 from html.parser import HTMLParser
+import functools
 import re
 
 
@@ -82,6 +83,15 @@ def _safe_attribute(name, value):
     return not (name == 'style' and re.search(r'javascript:|expression\s*\(|@import', value, re.I))
 
 
+@functools.lru_cache(maxsize=1 << 14)
+def _allowed_start_tag(text):
+    """Whether a start tag (its exact text, as _START_TAG matched it) passes. A deck repeats the
+    same few hundred tags thousands of times; each is judged once."""
+    tag = _START_TAG.match(text)
+    return bool(tag) and tag.end() == len(text) and tag.group(1).lower() in CARD_TAGS and all(
+        _safe_attribute(name, value) for name, value in _ATTRIBUTE_RE.findall(tag.group(2)))
+
+
 def sanitize_card_html(markup):
     out = []
     position = 0
@@ -94,8 +104,7 @@ def sanitize_card_html(markup):
         tag = _END_TAG.match(markup, start)
         if not (tag and tag.group(1).lower() in CARD_TAGS):
             tag = _START_TAG.match(markup, start)
-            if tag and not (tag.group(1).lower() in CARD_TAGS and all(
-                    _safe_attribute(name, value) for name, value in _ATTRIBUTE_RE.findall(tag.group(2)))):
+            if tag and not _allowed_start_tag(tag.group(0)):
                 tag = None
         if tag:
             out.append(tag.group(0))

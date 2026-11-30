@@ -43,14 +43,50 @@ def merge_documents(documents):
     return head + '\n' + '\n'.join(sheets) + '\n' + tail
 
 
-def generate_deck(payload, output_html_path, generate_html, work_dir, labels=None, keep_document=False):
+def generate_part(part, generate_html, labels=None):
+    """One category of a deck: (its counts, its labelled and inert document or None)."""
+    from safe_html import sanitize_deck
+    from source_labels import label_sources
+    result = generate_html(part, output_html_path=None, document_only=True) or {}
+    document = result.pop('document', None)
+    # generate_html may return early without a deck.
+    if int(result.get('card_count', 0) or 0) <= 0 or not document:
+        return result, None
+    document = sanitize_deck(label_sources(document, labels)[0])
+    return result, (document if '<body>' in document.lower() else None)
+
+
+def generate_slice(part, generate_html, labels, items_slice):
+    """Slice k of n of one category ((k, n)): its counts and its cards, rendered, labelled and inert.
+    A large category is generated in slices by several processes (Android) and put back together
+    with join_slices into exactly what generate_part makes of it."""
+    from safe_html import sanitize_card_html
+    from source_labels import label_sources
+    result = generate_html(part, output_html_path=None, document_only=True, items_slice=tuple(items_slice)) or {}
+    cards = [sanitize_card_html(label_sources(card, labels)[0]) for card in result.pop('card_slots', [])]
+    return result, cards
+
+
+def join_slices(outcomes):
+    """generate_part's (counts, document or None) for a category from its slices' outcomes, in order."""
+    from card_engine import assemble_document
+    cards = [card for _, piece in outcomes for card in piece]
+    if not cards:
+        return {'card_count': 0}, None
+    first = outcomes[0][0]
+    result = {'card_count': len(cards), 'item_count': first.get('item_count', 0), 'type_counts': first.get('type_counts', {})}
+    return result, assemble_document(cards)
+
+
+def generate_deck(payload, output_html_path, generate_html, work_dir, labels=None, keep_document=False, run_parts=None):
     """Write the deck for `payload`; returns card_count, item_count and type_counts.
 
     `generate_html` is card_engine.generate_html. `labels` are the installed library's source
     labels (source_labels.load_source_labels); None reads them from the default data folder.
     With `keep_document` nothing is written: the deck comes back as result['document'] (the
     controllers hand it straight to deck_output.write_batches). Each category is generated,
-    labelled, made inert and merged in memory; no part goes through storage.
+    labelled, made inert and merged in memory; no part goes through storage. un_parts, given,
+    generates the categories instead ([(counts, document or None), ...] in order, as generate_part).
     """
     from safe_html import sanitize_deck
     from source_labels import label_sources
@@ -74,21 +110,19 @@ def generate_deck(payload, output_html_path, generate_html, work_dir, labels=Non
         if not result.get('card_count', 0) or 'document' not in result:
             return result
         return done(result, finished(result.pop('document')))
+    parts = [{'datasets': [dataset], 'customAssets': payload.get('customAssets', {}),
+              'selectedAssets': payload.get('selectedAssets', {})} for dataset in datasets]
+    # Every category is generated on its own, so they can be generated anywhere (run_parts: in other
+    # processes, Android) and still merge into the same deck, in the requested order.
+    outcomes = run_parts(parts) if run_parts else [generate_part(part, generate_html, labels) for part in parts]
     documents, cards, items, type_counts = [], 0, 0, {}
-    for dataset in datasets:
-        part = {'datasets': [dataset], 'customAssets': payload.get('customAssets', {}),
-                'selectedAssets': payload.get('selectedAssets', {})}
-        result = generate_html(part, output_html_path=None, document_only=True) or {}
-        count = int(result.get('card_count', 0) or 0)
-        cards += count
+    for result, document in outcomes:
+        cards += int(result.get('card_count', 0) or 0)
         items += int(result.get('item_count', 0) or 0)
         for key, value in (result.get('type_counts') or {}).items():
             type_counts[key] = type_counts.get(key, 0) + int(value)
-        # generate_html may return early without a deck.
-        if count > 0 and result.get('document'):
-            document = finished(result['document'])
-            if '<body>' in document.lower():
-                documents.append(document)
+        if document is not None:
+            documents.append(document)
     if cards <= 0 or not documents:
         return done({'card_count': 0, 'item_count': 0, 'type_counts': {}}, EMPTY_DECK)
     return done({'card_count': cards, 'item_count': items, 'type_counts': type_counts}, merge_documents(documents))

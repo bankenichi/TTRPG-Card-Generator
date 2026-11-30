@@ -86,10 +86,49 @@ class _SourceLabels(HTMLParser):
 
 def label_sources(document,labels=None,data_root=None):
     """(the deck with its source labels, {'changed_labels': ..., 'sources': ...})."""
-    parser=_SourceLabels(load_source_labels(data_root) if labels is None else labels)
+    labels=load_source_labels(data_root) if labels is None else labels
+    quick=_label_meta_blocks(document,labels)
+    if quick is not None:return quick
+    parser=_SourceLabels(labels)
     parser.feed(document);parser.close()
     if parser.capture:raise ValueError('Generated source metadata span is incomplete')
     return ''.join(parser.output),{'changed_labels':parser.changed,'sources':parser.used}
+
+
+# Parsing a whole deck to change one span a card took a quarter of generating it. Labels only
+# change inside the engine's <div class="meta"> blocks, so those are parsed alone (the same parser,
+# so the same result) and everything else is kept as it is. Anything a block-by-block pass could
+# read differently from a parse of the whole deck (a nested or unclosed block, markup a parser
+# would rewrite outside the blocks) sends the deck down the whole-document route instead.
+_META_OPEN='<div class="meta">'
+_SCRIPTS=re.compile(r'<(script|style)\b[^>]*>.*?</\1\s*>',re.S|re.I)
+_REWRITTEN=re.compile(r'&(?![A-Za-z][A-Za-z0-9]*;|#[0-9]+;|#[xX][0-9A-Fa-f]+;)|</[A-Za-z][^>]*\s>|</[A-Za-z]*[A-Z]')
+
+
+def _label_meta_blocks(document,labels):
+    # Outside the blocks the whole-document parser re-emits everything verbatim except a few
+    # spellings it normalizes (a bare "&", an upper-case or spaced end tag); a deck with any of
+    # them takes that route, so the result is the same.
+    # The deck's own fit <script> (and <style>) are passed through verbatim by that parser as well.
+    markup=_SCRIPTS.sub('',document)
+    if _REWRITTEN.search(markup):return None
+    pieces,position,changed,used=[],0,0,{}
+    while True:
+        start=document.find(_META_OPEN,position)
+        if start<0:break
+        end=document.find('</div>',start)
+        if end<0:return None
+        end+=len('</div>')
+        block=document[start:end]
+        if '<div' in block[len(_META_OPEN):]:return None
+
+        parser=_SourceLabels(labels);parser.feed(block);parser.close()
+        if parser.capture or parser.stack:return None
+        pieces.append(document[position:start]);pieces.append(''.join(parser.output))
+        changed+=parser.changed;used.update(parser.used);position=end
+    pieces.append(document[position:])
+    return ''.join(pieces),{'changed_labels':changed,'sources':used}
+
 
 
 def apply_source_labels(path,labels=None,data_root=None):
