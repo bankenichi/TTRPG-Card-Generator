@@ -306,7 +306,7 @@ class EngineOutputTest(unittest.TestCase):
         result, document = generate([SENTENCE * 2] * 7)
         self.assertEqual(result['card_count'], 1)
         card = cards(document)[0]
-        self.assertIn('class="card landscape"', card)
+        self.assertRegex(card, r'class="card landscape(?: drawn-watermark)?"')
         self.assertIn('<div class="content-inner" style="column-count: 2;', card)
         self.assertNotIn('display: flex; gap', card)
 
