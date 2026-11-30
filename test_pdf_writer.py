@@ -45,8 +45,9 @@ class PdfWriterTest(unittest.TestCase):
             from pypdf import PdfReader
             self.assertEqual(PdfReader(folder / 'merged.pdf').pages[1].extract_text().strip(), 'A')
 
-    def test_card_backs_are_printed_not_left_blank(self):
-        # pdf_draw.js draws cards only; a sheet of card backs goes to Chromium's print and shows its back image.
+    def test_card_backs_are_not_left_blank(self):
+        # A card back is a card (its background and emblem, no text): every page of a backs export shows its back image.
+        # (A sheet holding anything pdf_draw.js does not draw goes to Chromium's print, never out blank.)
         import card_engine, pdf_export
         from pypdf import PdfReader
         catalog = json.loads((pdf_writer.ROOT / 'datasets.json').read_text(encoding='utf-8'))
@@ -55,7 +56,6 @@ class PdfWriterTest(unittest.TestCase):
             folder = Path(folder)
             card_engine.generate_backs_html(payload, str(folder / 'Custom_Deck_Backs.html'))
             result = pdf_export.render_pdf([folder / 'Custom_Deck_Backs.html'], folder / 'backs.pdf', max_workers=1)
-            self.assertEqual(result['drawn_sheets'], 0)
             for page in PdfReader(folder / 'backs.pdf').pages:
                 images = [x for x in self._xobjects(page) if x.get('/Subtype') == '/Image']
                 self.assertTrue(images, 'a page of card backs has no back image')

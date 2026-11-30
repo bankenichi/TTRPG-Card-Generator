@@ -27,6 +27,7 @@ from icons import (
     resolve_watermark_name, 
     resolve_background_name, 
     resolve_card_back_name, 
+    resolve_back_emblem_name,
     resolve_divider_name
 )
 from parser_languages import enrich_language
@@ -1392,61 +1393,79 @@ def generate_html(payload, output_html_path=None, document_only=False, items_sli
     with open(output_html_path, 'w', encoding='utf-8', newline='\n') as f: f.write("\n".join(html_content))
     return result
 
-def generate_backs_html(payload, output_html_path="Custom_Deck_Backs.html"):
-    custom_assets = payload.get('customAssets', {})
-    selected_assets = payload.get('selectedAssets', {})
-    
-    # Priority 1: Custom Override Upload
-    cb_uri = custom_assets.get('cardBack')
-    if cb_uri and cb_uri.startswith('data:image/svg+xml;base64,'):
+def _stretched_upload(uri):
+    """An uploaded background as the card shows it: an SVG is stretched to the card, a bitmap is used as it is."""
+    if uri and uri.startswith('data:image/svg+xml;base64,'):
         try:
-            b64_data = cb_uri.split(',', 1)[1]
-            svg_str = base64.b64decode(b64_data).decode('utf-8')
+            svg_str = base64.b64decode(uri.split(',', 1)[1]).decode('utf-8')
             if 'preserveAspectRatio' not in svg_str:
                 svg_str = re.sub(r'<svg ', '<svg preserveAspectRatio="none" ', svg_str, count=1)
-                encoded = base64.b64encode(svg_str.encode("utf-8")).decode("utf-8")
-                cb_uri = f"data:image/svg+xml;base64,{encoded}"
+                return 'data:image/svg+xml;base64,' + base64.b64encode(svg_str.encode('utf-8')).decode('utf-8')
         except Exception:
             pass
-            
-    # Priority 2 & 3: Dropdown Option -> Dynamic fallback
-    if not cb_uri:
-        sel_cb = selected_assets.get('cardBack')
-        if sel_cb and sel_cb != 'Default':
-            cb_uri = load_svg_as_data_uri(sel_cb, force_stretch=True)
-            
-        if not cb_uri:
-            cb_name = resolve_card_back_name(payload)
-            cb_uri = load_svg_as_data_uri(f"{cb_name}.svg", force_stretch=True)
-            if not cb_uri: cb_uri = ""
-        
-    html_content = [f"""
-    <!DOCTYPE html>
-    <html lang="en">
-    <head><meta charset="UTF-8"><title>Custom TTRPG Deck Backs</title>
-        <style>
-            * {{ box-sizing: border-box; }}
-            body {{ background-color: #2b2b2b; margin: 0; padding: 20px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
-            @media print {{ body {{ background-color: white; padding: 0; }} @page {{ size: letter; margin: 0; }} }}
-            .page {{ width: 8.5in; height: 11in; display: grid; grid-template-columns: repeat(3, 2.5in); grid-template-rows: repeat(3, 3.5in); margin: 0 auto; padding: 0.25in 0.5in; background-color: white; page-break-after: always; }}
-            .card-slot {{ width: 2.5in; height: 3.5in; display: flex; align-items: center; justify-content: center; }}
-            .card-back {{ width: 100%; height: 100%; background-image: url('{cb_uri}'); background-size: 100% 100%; background-repeat: no-repeat; background-position: center; border-radius: 8px; overflow: hidden; }}
-        </style>
-    </head>
-    <body>
-        <div class="page">
-    """]
-    
-    for _ in range(9):
-        html_content.append(f"""
-            <div class="card-slot">
-                <div class="card-back"></div>
-            </div>
-        """)
-        
-    html_content.append("</div></body></html>")
-    
+    return uri
+
+
+# A card back is a card built from layers, as a front is: its background (the back's parchment, or an
+# upload) fills the card inside its frame, and its emblem is drawn over the middle as a front's watermark
+# is, at full strength. Each bundled back names the frame, the colour under its artwork and the emblem's ink.
+BACK_COLOURS = {
+    'card-back.svg': {'primary': '#6a4c1e', 'bg': '#dfc882', 'emblem': '#8a7450'},
+    'card-back-2.svg': {'primary': '#54402a', 'bg': '#d4c28e', 'emblem': '#8a7450'},
+    'card-back-3.svg': {'primary': '#5e3c0c', 'bg': '#e8c060', 'emblem': '#8a7450'},
+}
+UPLOADED_BACK_COLOURS = {'primary': '#5a4a2f', 'bg': '#ffffff', 'emblem': '#8a7450'}
+# The emblem's square, as a share of the card's inside width; the bundled backs are drawn around it.
+BACK_EMBLEM_SIZE = '70.4%'
+BACK_CSS = f"""
+            .card.back > svg.watermark {{ width: {BACK_EMBLEM_SIZE}; height: {BACK_EMBLEM_SIZE}; color: var(--emblem); opacity: 1; }}
+            .card.back::after {{ width: {BACK_EMBLEM_SIZE}; height: {BACK_EMBLEM_SIZE}; background-color: var(--emblem); opacity: 1; }}
+"""
+
+
+def back_layers(payload):
+    """(background URI, colours, drawn emblem markup, emblem mask URI) of the card back the payload asks for.
+
+    The background is the upload, else the chosen bundled back, else the default. The emblem is the upload,
+    else the chosen bundled emblem, else the default one; 'None' leaves the back without one. An emblem that
+    is plain shapes is drawn inline; anything else (a bitmap, a gradient) stays a CSS mask in the emblem's ink.
+    """
+    custom_assets = payload.get('customAssets') or {}
+    selected_assets = payload.get('selectedAssets') or {}
+    background, colours = _stretched_upload(custom_assets.get('cardBack')), UPLOADED_BACK_COLOURS
+    if not background:
+        name = selected_assets.get('cardBack')
+        background = load_svg_as_data_uri(name, force_stretch=True) if name and name != 'Default' else ''
+        if not background:
+            name = f"{resolve_card_back_name(payload)}.svg"
+            background = load_svg_as_data_uri(name, force_stretch=True)
+        colours = BACK_COLOURS.get(name, UPLOADED_BACK_COLOURS)
+
+    emblem_uri = custom_assets.get('emblem')
+    if emblem_uri:
+        drawn = uploaded_inline_svg(emblem_uri, 'watermark')
+        return background, colours, drawn, '' if drawn else emblem_uri
+    name = selected_assets.get('emblem') or 'Default'
+    if name == 'None':
+        return background, colours, '', ''
+    if name == 'Default' or not load_svg_as_data_uri(name):
+        name = f"{resolve_back_emblem_name(payload)}.svg"
+    drawn = inline_svg(name, 'watermark')
+    return background, colours, drawn, '' if drawn else load_svg_as_data_uri(name)
+
+
+def generate_backs_html(payload, output_html_path="Custom_Deck_Backs.html"):
+    background, colours, emblem_svg, emblem_uri = back_layers(payload)
+    style = (f"--primary: {colours['primary']}; --bg: {colours['bg']}; --emblem: {colours['emblem']}; "
+             f"--bg-uri: url('{background}'); --watermark-uri: url('{emblem_uri}');")
+    # Without a masked emblem the card's ::after has nothing to show.
+    card = (f'<div class="card-slot"><div class="card portrait back{"" if emblem_uri else " drawn-watermark"}" '
+            f'style="{style}">{emblem_svg}</div></div>')
+    head = _deck_head().replace('<title>Custom TTRPG Deck</title>', '<title>Custom TTRPG Deck Backs</title>', 1)
+    head = head.replace('</style>', BACK_CSS + '        </style>', 1)
+    document = "\n".join([head, *page_markup([card] * CARDS_PER_PAGE), "</body></html>"])
+
     with open(output_html_path, 'w', encoding='utf-8', newline='\n') as f:
-        f.write("\n".join(html_content))
-        
+        f.write(document)
+
     return True

@@ -396,6 +396,9 @@
                 const own = cs.getPropertyValue('--bg-uri').trim();
                 if (own && own !== "url('')" && own !== 'none') out.unsupported.push('background not made a bitmap');
             }
+            // A watermark or emblem that is not plain shapes (a bitmap, a gradient) is a CSS mask, which is not drawn here.
+            const mask = cs.getPropertyValue('--watermark-uri').trim();
+            if (mask && mask !== "url('')" && mask !== 'none' && !card.classList.contains('drawn-watermark')) out.unsupported.push('watermark not drawn');
             const arts = [...card.querySelectorAll('svg')];
             for (const svg of arts) {
                 if (!svg.classList.contains('watermark')) continue;

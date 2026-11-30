@@ -68,7 +68,9 @@ class PdfStructureTest(unittest.TestCase):
             head, sheets, tail = split_document(path.read_text(encoding='utf-8'))
             self.assertEqual(len(sheets), 1)
             self.assertEqual(sheets[0].count('class="card-slot"'), 9)
-            self.assertIn('.card-back', head)
+            # A back is a card like a front: the deck's own card rules, and the back's emblem rules.
+            self.assertEqual(sheets[0].count('class="card portrait back drawn-watermark"'), 9)
+            self.assertIn('.card.back > svg.watermark', head)
             self.assertEqual(tail, '</body></html>')
 
     def test_transient_browser_launch_failure_gets_one_retry(self):

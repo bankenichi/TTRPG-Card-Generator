@@ -4,7 +4,11 @@
   const catalog = config.datasets;
   const names = Object.keys(catalog);
   const $ = id => document.getElementById(id);
-  const defaults = {background:'parchment-background.svg',watermark:'watermark-emblem.svg',cardBack:'card-back.svg'};
+  const defaults = {background:'parchment-background.svg',watermark:'watermark-emblem.svg',cardBack:'card-back.svg',emblem:'watermark-emblem.svg'};
+  // [key, title, bundled choices, upload hint]. The back's emblem is chosen from the watermark emblems.
+  const assetKinds = [['background','Background',config.assets.backgrounds,'Portrait SVG or PNG artwork.'],['watermark','Watermark',config.assets.watermarks,'Transparent SVG or PNG emblem.'],
+    ['cardBack','Card back',config.assets.cardBacks,'Portrait SVG or PNG artwork, under the emblem.'],['emblem','Back emblem',config.assets.watermarks,'Transparent SVG or PNG emblem for the back.']];
+  const transparentAssets = new Set(['watermark','emblem']);
   const storageKey = 'ttrpg.workbench.v1';
   const labels = {'0':'Cantrips',A:'Abjuration',C:'Conjuration',D:'Divination',E:'Enchantment',I:'Illusion',N:'Necromancy',T:'Transmutation',V:'Evocation',str:'Strength',dex:'Dexterity',con:'Constitution',int:'Intelligence',wis:'Wisdom',cha:'Charisma',EI:'Eldritch Invocations',AI:'Artificer Infusions',AS:'Arcane Shots',ED:'Elemental Disciplines','FS:F':'Fighting Styles',RN:'Rune Knight Runes',PB:'Pact Boons','MV:B':'Battle Master Maneuvers',MM:'Metamagic',RP:'Renown Perks',none:'None / Other',yes:'Required',no:'Not required'};
   const icons = {Actions:'action-triangle-glyph',Backgrounds:'backgrounds',Bastions:'bastions',Bestiary:'bestiary',Classes:'classes','Conditions / Diseases':'conditions-diseases',Decks:'decks',Deities:'deities',Feats:'feats',Items:'items',Languages:'languages','Optional Features':'optionalfeatures',Psionics:'psionics',Races:'races',Skills:'skills',Spells:'spells',Vehicles:'vehicles'};
@@ -24,8 +28,9 @@
           state.filters[name][key] = (saved.filters?.[name]?.[key]||[]).filter(value=>values.includes(value));
         }
       }
-      for (const [key,options] of Object.entries({background:config.assets.backgrounds,watermark:config.assets.watermarks,cardBack:config.assets.cardBacks})) {
-        if ((options||[]).includes(saved.assets?.[key])||saved.assets?.[key]==='Default')state.assets[key]=saved.assets[key];
+      for (const [key,,options] of assetKinds) {
+        const value=saved.assets?.[key];
+        if ((options||[]).includes(value)||value==='Default'||(key==='emblem'&&value==='None'))state.assets[key]=value;
       }
     }
   } catch (_) { /* An unavailable/corrupt local preference must not block the app. */ }
@@ -116,31 +121,40 @@
       const active=name===section;$(`${section}-section`).hidden=!active;$(`${section}-tab`).classList.toggle('active',active);$(`${section}-tab`).setAttribute('aria-selected',String(active));
     }
   }
-  async function svgData(file) {
-    if(!file.name.toLowerCase().endsWith('.svg'))throw new Error('Choose an SVG file for custom artwork.');
+  function base64(bytes) {
+    let binary='';for(let i=0;i<bytes.length;i+=4096)binary+=String.fromCharCode(...bytes.subarray(i,i+4096));return btoa(binary);
+  }
+  async function imageData(file) {
+    const name=file.name.toLowerCase();
+    if(name.endsWith('.png')) {
+      const bytes=new Uint8Array(await file.arrayBuffer());
+      if(![137,80,78,71,13,10,26,10].every((value,i)=>bytes[i]===value))throw new Error('The selected file is not a valid PNG.');
+      return 'data:image/png;base64,'+base64(bytes);
+    }
+    if(!name.endsWith('.svg'))throw new Error('Choose an SVG or PNG file for custom artwork.');
     const text=await file.text(),parsed=new DOMParser().parseFromString(text,'image/svg+xml');
     if(parsed.querySelector('parsererror')||parsed.documentElement.localName!=='svg')throw new Error('The selected file is not a valid SVG.');
-    const bytes=new TextEncoder().encode(text);let binary='';for(let i=0;i<bytes.length;i+=4096)binary+=String.fromCharCode(...bytes.subarray(i,i+4096));
-    return 'data:image/svg+xml;base64,'+btoa(binary);
+    return 'data:image/svg+xml;base64,'+base64(new TextEncoder().encode(text));
   }
   function renderAppearance() {
     const container=$('appearance-controls');container.replaceChildren();
-    for(const [key,title,options] of [['background','Background',config.assets.backgrounds],['watermark','Watermark',config.assets.watermarks],['cardBack','Card back',config.assets.cardBacks]]) {
+    for(const [key,title,options,hint] of assetKinds) {
       const section=element('section','asset-control'),heading=element('div','asset-heading'),label=element('label','',title),reset=element('button','small-button quiet','Clear upload');reset.type='button';reset.hidden=!uploads[key];reset.setAttribute('aria-label',`Clear ${title.toLowerCase()} upload`);
       const select=element('select');select.id=`asset-${key}`;label.htmlFor=select.id;const automatic=element('option','','Automatic');automatic.value='Default';select.append(automatic);
+      if(key==='emblem'){const none=element('option','','None');none.value='None';select.append(none);}
       (options||[]).forEach(name=>{const option=element('option','',pretty(name));option.value=name;select.append(option);});select.value=state.assets[key];
-      const body=element('div','asset-body'),preview=element('div',`asset-preview ${key==='watermark'?'watermark':''}`),controls=element('div','asset-options'),file=element('input');file.type='file';file.accept='.svg,image/svg+xml';file.id=`upload-${key}`;file.setAttribute('aria-label',`Upload custom ${title.toLowerCase()} SVG`);
-      const description=element('p','help',uploads[key]?uploads[key].name:key==='watermark'?'Transparent SVG emblem.':'Portrait SVG artwork.');
-      const update=()=>{preview.style.backgroundImage=`url('${uploads[key]?.data||'/icons/'+encodeURIComponent(state.assets[key]==='Default'?defaults[key]:state.assets[key])}')`;};
+      const body=element('div','asset-body'),preview=element('div',`asset-preview ${transparentAssets.has(key)?'watermark':''}`),controls=element('div','asset-options'),file=element('input');file.type='file';file.accept='.svg,.png,image/svg+xml,image/png';file.id=`upload-${key}`;file.setAttribute('aria-label',`Upload custom ${title.toLowerCase()} SVG or PNG`);
+      const description=element('p','help',uploads[key]?uploads[key].name:hint);
+      const update=()=>{const chosen=state.assets[key];preview.style.backgroundImage=!uploads[key]&&chosen==='None'?'none':`url('${uploads[key]?.data||'/icons/'+encodeURIComponent(chosen==='Default'?defaults[key]:chosen)}')`;};
       select.addEventListener('change',()=>{state.assets[key]=select.value;persist();update();renderSummary();});
-      file.addEventListener('change',async()=>{if(!file.files[0])return;try{const chosen=file.files[0];uploads[key]={name:chosen.name,data:await svgData(chosen)};description.textContent=chosen.name;reset.hidden=false;update();renderSummary();setStatus(`${title} artwork loaded.`);}catch(error){file.value='';setStatus(error.message,true);}});
-      reset.addEventListener('click',()=>{delete uploads[key];file.value='';description.textContent=key==='watermark'?'Transparent SVG emblem.':'Portrait SVG artwork.';reset.hidden=true;update();renderSummary();});
+      file.addEventListener('change',async()=>{if(!file.files[0])return;try{const chosen=file.files[0];uploads[key]={name:chosen.name,data:await imageData(chosen)};description.textContent=chosen.name;reset.hidden=false;update();renderSummary();setStatus(`${title} artwork loaded.`);}catch(error){file.value='';setStatus(error.message,true);}});
+      reset.addEventListener('click',()=>{delete uploads[key];file.value='';description.textContent=hint;reset.hidden=true;update();renderSummary();});
       heading.append(label,reset);controls.append(select,file,description);body.append(preview,controls);section.append(heading,body);container.append(section);update();
     }
   }
   function buildPayload(kind='Cards') {
-    const payload={customAssets:{},selectedAssets:kind==='Backs'?{cardBack:state.assets.cardBack}:{...state.assets}};
-    for(const key of kind==='Backs'?['cardBack']:['background','watermark'])if(uploads[key])payload.customAssets[key]=uploads[key].data;
+    const payload={customAssets:{},selectedAssets:kind==='Backs'?{cardBack:state.assets.cardBack,emblem:state.assets.emblem}:{...state.assets}};
+    for(const key of kind==='Backs'?['cardBack','emblem']:['background','watermark'])if(uploads[key])payload.customAssets[key]=uploads[key].data;
     if(kind==='Backs')return payload;
     payload.datasets=[];
     for(const name of names.filter(n=>state.selected.includes(n))) {

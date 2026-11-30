@@ -118,10 +118,17 @@ def asset_class(definitions, property_name, uri):
     return name
 
 
+UPLOAD_TYPES = ('data:image/svg+xml;base64,', 'data:image/png;base64,')
+PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
+
+
 def validate_custom_assets(assets):
+    """Uploads are base64 SVG or PNG images, at most 6 MB, and a PNG must really be one."""
     for key, uri in assets.items():
-        if not isinstance(uri, str) or not uri.startswith('data:image/svg+xml;base64,'):
-            raise ValueError(f'Custom {key} must be a base64 SVG image')
+        if not isinstance(uri, str) or not uri.startswith(UPLOAD_TYPES):
+            raise ValueError(f'Custom {key} must be a base64 SVG or PNG image')
         if len(uri) > 8 * 1024 * 1024:
-            raise ValueError('Custom SVG exceeds 6 MB')
-        base64.b64decode(uri.split(',', 1)[1], validate=True)
+            raise ValueError('Custom image exceeds 6 MB')
+        data = base64.b64decode(uri.split(',', 1)[1], validate=True)
+        if uri.startswith('data:image/png;') and not data.startswith(PNG_SIGNATURE):
+            raise ValueError(f'Custom {key} is not a PNG image')

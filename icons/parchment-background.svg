@@ -2,35 +2,60 @@
      viewBox="0 0 750 1050"
      width="2.5in" height="3.5in">
   <defs>
-    <radialGradient id="vignette" cx="50%" cy="50%" r="70%">
-      <stop offset="0%" stop-color="#f0dda8" stop-opacity="0"/>
-      <stop offset="100%" stop-color="#a07830" stop-opacity="0.55"/>
+    <radialGradient id="parchment-background-light" cx="50%" cy="44%" r="58%">
+      <stop offset="0%" stop-color="#fdf0cc" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#fdf0cc" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="center-light" cx="50%" cy="40%" r="55%">
-      <stop offset="0%" stop-color="#fdf0cc" stop-opacity="0.6"/>
-      <stop offset="100%" stop-color="#c8a050" stop-opacity="0"/>
+    <radialGradient id="parchment-background-edge" cx="50%" cy="50%" r="72%">
+      <stop offset="62%" stop-color="#8a5c18" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#8a5c18" stop-opacity="0.5"/>
     </radialGradient>
-    <filter id="paper-noise" x="0%" y="0%" width="100%" height="100%">
-      <feTurbulence type="fractalNoise" baseFrequency="0.4 0.3" numOctaves="4" seed="2" stitchTiles="stitch" result="noise"/>
-      <feColorMatrix type="saturate" values="0" in="noise" result="gray-noise"/>
-      <feBlend in="SourceGraphic" in2="gray-noise" mode="multiply" result="blended"/>
-      <feComposite in="blended" in2="SourceGraphic" operator="in"/>
+    <filter id="parchment-background-grain" x="0%" y="0%" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="3" seed="2" stitchTiles="stitch" result="n"/>
+      <feColorMatrix type="saturate" values="0" in="n" result="g"/>
+      <feBlend in="SourceGraphic" in2="g" mode="multiply" result="b"/>
+      <feComposite in="b" in2="SourceGraphic" operator="in"/>
+    </filter>
+    <filter id="parchment-background-mottle" x="0%" y="0%" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.006 0.009" numOctaves="3" seed="5" stitchTiles="stitch" result="n"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -2.2 1.35" in="n" result="a"/>
+      <feComposite in="SourceGraphic" in2="a" operator="in"/>
     </filter>
   </defs>
-  <!-- Base parchment -->
   <rect width="750" height="1050" rx="0" fill="#dfc882"/>
-  <rect width="750" height="1050" rx="0" fill="#cba94a" opacity="0.25"/>
-  <rect width="750" height="1050" rx="0" fill="url(#center-light)"/>
-  <rect width="750" height="1050" rx="0" fill="url(#vignette)"/>
-  <rect width="750" height="1050" rx="0" fill="#b89040" opacity="0.08" filter="url(#paper-noise)"/>
-  <!-- Outer border -->
-  <rect x="18" y="18" width="714" height="1014" rx="18" fill="none" stroke="#7a5c28" stroke-width="3.5" opacity="0.55"/>
-  <!-- Inner border -->
-  <rect x="28" y="28" width="694" height="994" rx="14" fill="none" stroke="#7a5c28" stroke-width="1.4" opacity="0.3"/>
-  <!-- Age spots -->
-  <ellipse cx="100" cy="160" rx="42" ry="24" fill="#b08030" opacity="0.06"/>
-  <ellipse cx="650" cy="890" rx="52" ry="28" fill="#906820" opacity="0.07"/>
-  <ellipse cx="680" cy="200" rx="28" ry="18" fill="#c09040" opacity="0.05"/>
-  <ellipse cx="70" cy="820" rx="36" ry="22" fill="#a07030" opacity="0.06"/>
-  <ellipse cx="375" cy="950" rx="60" ry="15" fill="#907020" opacity="0.04"/>
+  <rect width="750" height="1050" rx="0" fill="#cba94a" opacity="0.22"/>
+  <rect width="750" height="1050" rx="0" fill="#a07830" opacity="0.08" filter="url(#parchment-background-mottle)"/>
+  <rect width="750" height="1050" rx="0" fill="url(#parchment-background-light)"/>
+  <rect width="750" height="1050" rx="0" fill="url(#parchment-background-edge)"/>
+  <rect width="750" height="1050" rx="0" fill="#a07830" opacity="0.07" filter="url(#parchment-background-grain)"/>
+  <rect x="18" y="18" width="714" height="1014" rx="18" fill="none" stroke="#6a4c1e" stroke-width="3.5" opacity="0.55"/>
+  <rect x="28" y="28" width="694" height="994" rx="14" fill="none" stroke="#6a4c1e" stroke-width="1.2" opacity="0.32"/>
+  <line x1="40" y1="40" x2="94" y2="40" stroke="#6a4c1e" stroke-width="1.6" stroke-linecap="round" opacity="0.42"/>
+  <line x1="40" y1="40" x2="40" y2="94" stroke="#6a4c1e" stroke-width="1.6" stroke-linecap="round" opacity="0.42"/>
+  <line x1="48" y1="48" x2="80" y2="48" stroke="#6a4c1e" stroke-width="0.7" stroke-linecap="round" opacity="0.3"/>
+  <line x1="48" y1="48" x2="48" y2="80" stroke="#6a4c1e" stroke-width="0.7" stroke-linecap="round" opacity="0.3"/>
+  <polygon points="94,36.8 97.2,40 94,43.2 90.8,40" fill="#6a4c1e" opacity="0.42"/>
+  <polygon points="40,90.8 43.2,94 40,97.2 36.8,94" fill="#6a4c1e" opacity="0.42"/>
+  <line x1="40" y1="1010" x2="94" y2="1010" stroke="#6a4c1e" stroke-width="1.6" stroke-linecap="round" opacity="0.42"/>
+  <line x1="40" y1="1010" x2="40" y2="956" stroke="#6a4c1e" stroke-width="1.6" stroke-linecap="round" opacity="0.42"/>
+  <line x1="48" y1="1002" x2="80" y2="1002" stroke="#6a4c1e" stroke-width="0.7" stroke-linecap="round" opacity="0.3"/>
+  <line x1="48" y1="1002" x2="48" y2="970" stroke="#6a4c1e" stroke-width="0.7" stroke-linecap="round" opacity="0.3"/>
+  <polygon points="94,1006.8 97.2,1010 94,1013.2 90.8,1010" fill="#6a4c1e" opacity="0.42"/>
+  <polygon points="40,952.8 43.2,956 40,959.2 36.8,956" fill="#6a4c1e" opacity="0.42"/>
+  <line x1="710" y1="40" x2="656" y2="40" stroke="#6a4c1e" stroke-width="1.6" stroke-linecap="round" opacity="0.42"/>
+  <line x1="710" y1="40" x2="710" y2="94" stroke="#6a4c1e" stroke-width="1.6" stroke-linecap="round" opacity="0.42"/>
+  <line x1="702" y1="48" x2="670" y2="48" stroke="#6a4c1e" stroke-width="0.7" stroke-linecap="round" opacity="0.3"/>
+  <line x1="702" y1="48" x2="702" y2="80" stroke="#6a4c1e" stroke-width="0.7" stroke-linecap="round" opacity="0.3"/>
+  <polygon points="656,36.8 659.2,40 656,43.2 652.8,40" fill="#6a4c1e" opacity="0.42"/>
+  <polygon points="710,90.8 713.2,94 710,97.2 706.8,94" fill="#6a4c1e" opacity="0.42"/>
+  <line x1="710" y1="1010" x2="656" y2="1010" stroke="#6a4c1e" stroke-width="1.6" stroke-linecap="round" opacity="0.42"/>
+  <line x1="710" y1="1010" x2="710" y2="956" stroke="#6a4c1e" stroke-width="1.6" stroke-linecap="round" opacity="0.42"/>
+  <line x1="702" y1="1002" x2="670" y2="1002" stroke="#6a4c1e" stroke-width="0.7" stroke-linecap="round" opacity="0.3"/>
+  <line x1="702" y1="1002" x2="702" y2="970" stroke="#6a4c1e" stroke-width="0.7" stroke-linecap="round" opacity="0.3"/>
+  <polygon points="656,1006.8 659.2,1010 656,1013.2 652.8,1010" fill="#6a4c1e" opacity="0.42"/>
+  <polygon points="710,952.8 713.2,956 710,959.2 706.8,956" fill="#6a4c1e" opacity="0.42"/>
+  <polygon points="375,18 380,23 375,28 370,23" fill="#6a4c1e" opacity="0.5"/>
+  <polygon points="375,1022 380,1027 375,1032 370,1027" fill="#6a4c1e" opacity="0.5"/>
+  <polygon points="23,520 28,525 23,530 18,525" fill="#6a4c1e" opacity="0.5"/>
+  <polygon points="727,520 732,525 727,530 722,525" fill="#6a4c1e" opacity="0.5"/>
 </svg>

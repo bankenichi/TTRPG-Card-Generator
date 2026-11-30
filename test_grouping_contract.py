@@ -89,6 +89,9 @@ class GroupingContractTest(unittest.TestCase):
     # desktop/Android pixel parity work (docs/reviews/2026-11-29-pdf-export.md):
     # quarter-pixel font sizes, per-size font families, table columns set by
     # the fit script and "\n" line ends. Card markup did not change. Changed again on 2026-11-30 to draw\n    # the bundled icons, dividers and watermarks as inline SVG instead of CSS masks (approved by the user:\n    # a third of print time, and it removes the hairline edges masks left in the PDF).
+    # Changed again on 2026-11-30 for card backs built from layers (asked for by the user): a back is a
+    # card whose background and emblem are chosen or uploaded separately (generate_backs_html, back_layers).
+    # Front card markup did not change.
     def test_layout_planner_is_frozen(self):
         text=Path(engine.__file__).with_name('card_layout.py').read_text(encoding='utf-8')
         self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'3170ecc9f21a53484f19a8b507e41e9cb44b6f7d2e186b0de89d4b3c8e23dce0')
@@ -97,7 +100,7 @@ class GroupingContractTest(unittest.TestCase):
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'77bb7bae65f3863f1c8d3e68edffaac5678cfe3cddc4db2e84a6359d8a3b73df')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'86eabbc5e187a1f228d349a81e9679261f4a04f897d695e8dfa2c2be29b5b270')
 
     def test_card_assembly_is_frozen(self):
         text=Path(engine.__file__).read_text(encoding='utf-8')
