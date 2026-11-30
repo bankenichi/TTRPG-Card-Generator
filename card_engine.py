@@ -903,7 +903,14 @@ def _deck_script():
                 };
                 // What a cell is wider than its content by: its padding and its share of the borders.
                 const ruler = document.createElement('div');
-                const around = (cell) => { cell.append(ruler); const width = cell.getBoundingClientRect().width - ruler.getBoundingClientRect().width; ruler.remove(); return width; };
+                // One ruler in each column's first cell, all at once: an empty block changes no column or row, so each
+                // reads what it would alone, and the table is laid out once for all of them instead of once a column.
+                const around = (cells) => {
+                    const rulers = cells.map(cell => cell.appendChild(ruler.cloneNode()));
+                    const widths = cells.map((cell, index) => cell.getBoundingClientRect().width - rulers[index].getBoundingClientRect().width);
+                    rulers.forEach(placed => placed.remove());
+                    return widths;
+                };
                 const share = (total, low, high, percent) => {
                     const wanted = low.map((value, index) => percent[index] ? Math.max(value, percent[index] / 100 * total) : value);
                     if (total <= sum(low)) return low.slice();
@@ -918,7 +925,7 @@ def _deck_script():
                     releaseColumns(table);
                     const natural = measureColumns(table), kept = table.style.width;
                     if (!natural) return;
-                    const extra = natural.first.map(around);
+                    const extra = around(natural.first);
                     table.style.width = 'max-content'; const unwrapped = measureColumns(table);
                     table.style.width = 'min-content'; const wrapped = measureColumns(table);
                     table.style.width = kept;
