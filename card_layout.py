@@ -22,6 +22,7 @@ Rules it keeps:
 import html as html_lib
 import math
 import re
+from functools import lru_cache
 
 import font_metrics
 from parser_utils import clean_tags
@@ -105,8 +106,15 @@ def measure_words(markup, bold=False, upper=False):
     Returns [(glue, face, text, units), ...]: `glue` says a space precedes the
     word when it stays on the same line (a line may also break where there is
     none, after a hyphen or slash), `face` indexes regular/bold/italic, and
-    `units` is the word's exact width in font units.
+    `units` is the word's exact width in font units. The planner measures the
+    same text again for every layout and size it tries, so results are kept;
+    each caller gets a list of its own.
     """
+    return list(_measured_words(markup, bool(bold), bool(upper)))
+
+
+@lru_cache(maxsize=1 << 15)
+def _measured_words(markup, bold, upper):
     words = []
     state = {'bold': 1 if bold else 0, 'italic': 0, 'space': False}
 
@@ -146,7 +154,7 @@ def measure_words(markup, bold=False, upper=False):
         elif name in ('br', 'p', 'div', 'li'):
             state['space'] = True
     add(markup[position:])
-    return words
+    return tuple(words)
 
 
 def _hinted(face, text, pixels):
@@ -165,8 +173,15 @@ def word_widths(words, size):
     linear, hinted = WIDTH_MODEL != 'hinted', WIDTH_MODEL != 'linear'
     space = max(_SPACE * scale if linear else 0, int(_SPACE * pixels / _UNITS + 0.5) if hinted else 0)
     result = []
+    # The hinted widths of this pixel size, one cache per face, looked up once per call:
+    # this runs for every word of every block at every size the planner tries.
+    caches = [_hinted_words.setdefault((face, pixels), {}) for face in range(len(_FACES))] if hinted else None
     for glue, face, text, units in words:
-        width = max(units * scale if linear else 0, _hinted(face, text, pixels) if hinted else 0)
+        if hinted:
+            hinted_width = caches[face].get(text)
+            if hinted_width is None:
+                hinted_width = _hinted(face, text, pixels)
+        width = max(units * scale if linear else 0, hinted_width if hinted else 0)
         if glue is None and result:
             result[-1] = (result[-1][0], result[-1][1] + width)
         else:
@@ -884,7 +899,7 @@ def _choose(content, frame, rules, sizes):
     return (True, fewest) + fitting[0]
 
 
-def _fit_tables(entries, frame, forced, sizes):
+def _fit_tables(entries, frame, forced, sizes, shared=None):
     """Lay out an item whose tables no layout holds whole.
 
     Every layout is tried on its own copy: the tables too tall for a column
@@ -896,7 +911,7 @@ def _fit_tables(entries, frame, forced, sizes):
     floor = sizes[-1]
     best = None
     for option in (TWO_COLUMN, PORTRAIT, WIDE):
-        content = Content([make_block(entry) for entry in entries])
+        content = Content([_block(entry, shared) for entry in entries])
         width, limit = column_width(*option), frame.usable(option[0], floor, True)
         content.tighten_tables(width, floor, limit)
         cards, fits, width_fits = cards_needed(content, frame, option[0], option[1], floor)
@@ -910,16 +925,36 @@ def _fit_tables(entries, frame, forced, sizes):
     return best[1:]
 
 
+def _block(entry, shared):
+    """make_block, with one block per entry kept in `shared` and handed out again.
+
+    A block caches its measured words and lines per size, and the planner builds
+    content for the same entries again and again (each layout, each part of a
+    split item). Only tables are changed after they are made (tighter rows, divided
+    parts), so a table always gets a block of its own.
+    """
+    if shared is None:
+        return make_block(entry)
+    kept = shared.get(id(entry))
+    if kept is not None and kept[0] is entry:
+        return kept[1]
+    block = make_block(entry)
+    if block.kind != 'table':
+        shared[id(entry)] = (entry, block)
+    return block
+
+
 def plan_item(item, entries, footer_rows, readable=None):
     """Choose the layout for one item and split its entries into cards."""
     sizes = font_sizes(READABLE_FONT if readable is None else readable)
     floor = sizes[-1]
-    content = Content([make_block(entry) for entry in entries])
+    shared = {}
+    content = Content([_block(entry, shared) for entry in entries])
     frame = frame_for(item, footer_rows)
     rules = _layout_rules(item, entries, content)
     choice = _choose(content, frame, rules, sizes)
     if choice is None:
-        content, fits, cards, layout, columns = _fit_tables(entries, frame, rules[0], sizes)
+        content, fits, cards, layout, columns = _fit_tables(entries, frame, rules[0], sizes, shared)
     else:
         fits, cards, layout, columns = choice
     if cards == 1:
@@ -932,7 +967,7 @@ def plan_item(item, entries, footer_rows, readable=None):
         atoms, _ = content.atoms(width, font)
         points = _split_points(atoms, frame.usable(layout, font, True), columns, cards)
         parts = divide(content.blocks, atoms, points, width, font)
-        if fits and not all(fits_cards(Content([make_block(entry) for entry in part]), frame, layout, columns,
+        if fits and not all(fits_cards(Content([_block(entry, shared) for entry in part]), frame, layout, columns,
                                        floor, 1, True) for part in parts):
             # Ending on a sentence pushed too much onto the next card.
             parts = divide(content.blocks, atoms, points, width, font, sentence=False)

@@ -683,7 +683,9 @@ def entry_passes(norm_item, filters):
     return True
 
 
-def generate_html(payload, output_html_path=None):
+def generate_html(payload, output_html_path=None, document_only=False):
+    """The deck for a request. With document_only the deck is returned as result['document']
+    and no file is written: deck_build merges a request's categories in memory."""
     if output_html_path is None:
         output_html_path = "Custom_Deck_Cards.html"
 
@@ -1179,14 +1181,17 @@ def generate_html(payload, output_html_path=None):
             };
         </script></body></html>""".replace('__MAX_BODY_SIZE__', str(card_layout.MAX_FONT)))
     
-    # "\n" line ends on every platform: the same request gives the same file on Windows and Android.
-    with open(output_html_path, 'w', encoding='utf-8', newline='\n') as f: f.write("\n".join(html_content))
-    
-    return {
+    result = {
         "card_count": len(condensed_items),
         "item_count": unique_item_count,
         "type_counts": type_counts
     }
+    if document_only:
+        result['document'] = "\n".join(html_content)
+        return result
+    # "\n" line ends on every platform: the same request gives the same file on Windows and Android.
+    with open(output_html_path, 'w', encoding='utf-8', newline='\n') as f: f.write("\n".join(html_content))
+    return result
 
 def generate_backs_html(payload, output_html_path="Custom_Deck_Backs.html"):
     custom_assets = payload.get('customAssets', {})

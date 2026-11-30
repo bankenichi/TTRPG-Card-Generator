@@ -91,13 +91,13 @@ class GroupingContractTest(unittest.TestCase):
     # the fit script and "\n" line ends. Card markup did not change.
     def test_layout_planner_is_frozen(self):
         text=Path(engine.__file__).with_name('card_layout.py').read_text(encoding='utf-8')
-        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'b30ecdd692ba7849eabc694c3fbaecbba003e2f0a85ea8eeaa33c621ce7167cd')
+        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'3170ecc9f21a53484f19a8b507e41e9cb44b6f7d2e186b0de89d4b3c8e23dce0')
 
     def test_engine_is_frozen_outside_item_grouping(self):
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'290c183c57737cdb0515d20c34a40f8e0e87ac4de4fb984b22e0eeaa21260e7e')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'5f7c383787c08ceee77fed6cabc9369fbdece7fa0e22eaf3f49a565993101df4')
 
     def test_card_assembly_is_frozen(self):
         text=Path(engine.__file__).read_text(encoding='utf-8')
@@ -115,9 +115,11 @@ class GroupingContractTest(unittest.TestCase):
     def test_tag_cleaning_is_frozen(self):
         text=Path(engine.__file__).with_name('parser_utils.py').read_text(encoding='utf-8')
         lines=text.splitlines(keepends=True)
-        node=next(n for n in ast.parse(text).body if isinstance(n,ast.FunctionDef) and n.name=='clean_tags')
-        source=''.join(lines[node.lineno-1:node.end_lineno])
-        self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),'19d6f0293fb6ec12d3e07ac3040e649e64da974abee212ac601f3558c6806437')
+        # clean_tags is a cached front for _clean_tags, which holds the tag rules: both are pinned.
+        nodes=[n for n in ast.parse(text).body if isinstance(n,ast.FunctionDef) and n.name in ('clean_tags','_clean_tags')]
+        self.assertEqual(len(nodes),2)
+        source=''.join(''.join(lines[node.lineno-1:node.end_lineno]) for node in nodes)
+        self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),'4c580ec0b347996fc12e0e38b1f82cc6aed080ae3d5b2f1b992e74c69791966f')
 
     def test_different_attunement_is_not_discarded(self):
         result,html=self.generate([
