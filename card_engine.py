@@ -1116,8 +1116,10 @@ def generate_html(payload, output_html_path=None):
                     if (!wrapper || !inner) return;
                     const enlarged = [...card.querySelectorAll('.card-footer [style*="font-size: 1.4em"]')];
                     const isLandscape = card.classList.contains('landscape');
+                    // A landscape card is measured upright. A transform moves a box without laying anything
+                    // out again, so the card stays upright for the whole fit and is turned back at the end.
+                    if (isLandscape) card.style.setProperty('transform', 'none', 'important');
                     const isOverflowing = () => {
-                        if (isLandscape) { card.style.setProperty('transform', 'none', 'important'); void card.offsetHeight; }
                         let overflows = inner.scrollHeight > wrapper.clientHeight || inner.scrollWidth > wrapper.clientWidth;
                         if (!overflows) {
                             const wRect = wrapper.getBoundingClientRect(), tables = inner.querySelectorAll('.card-table-block');
@@ -1126,7 +1128,6 @@ def generate_html(payload, output_html_path=None):
                                 if (tRect.bottom > wRect.bottom + 1.5 || tables[i].scrollWidth > tables[i].clientWidth + 1.5) { overflows = true; break; }
                             }
                         }
-                        if (isLandscape) { card.style.removeProperty('transform'); void card.offsetHeight; }
                         return overflows;
                     };
                     const applySize = (size) => {
@@ -1146,17 +1147,24 @@ def generate_html(payload, output_html_path=None):
                     };
                     const tables = exactPixels ? [...inner.querySelectorAll('table.card-table')] : [];
                     tables.forEach(releaseColumns);
-                    let step = 0;
-                    for (; step < VALID_SIZES.length; step++) { applySize(VALID_SIZES[step]); if (!isOverflowing()) break; }
-                    // Columns are measured with the card upright, like everything else here.
-                    const setAllColumns = () => {
-                        if (isLandscape) { card.style.setProperty('transform', 'none', 'important'); void card.offsetHeight; }
-                        tables.forEach(setColumns);
-                        if (isLandscape) { card.style.removeProperty('transform'); void card.offsetHeight; }
-                    };
+                    // The largest size that fits. Larger text never fits where smaller text overflowed, so
+                    // a binary search finds the size a walk down from the largest would: four or five
+                    // layouts instead of seven on average, each of which the browser has to do in full.
+                    const fits = (index) => { applySize(VALID_SIZES[index]); return !isOverflowing(); };
+                    let step;
+                    if (fits(0)) step = 0;
+                    else if (!fits(VALID_SIZES.length - 1)) step = VALID_SIZES.length;
+                    else {
+                        let low = 0, high = VALID_SIZES.length - 1;   // VALID_SIZES[low] overflows, VALID_SIZES[high] fits
+                        while (high - low > 1) { const middle = (low + high) >> 1; if (fits(middle)) high = middle; else low = middle; }
+                        step = high;
+                    }
+                    applySize(VALID_SIZES[Math.min(step, VALID_SIZES.length - 1)]);
+                    const setAllColumns = () => tables.forEach(setColumns);
                     if (tables.length) setAllColumns();
                     // Set columns are the browser's own to within 1/64 px. Should that ever push a card over, smaller sizes are tried with their columns set.
                     while (tables.length && isOverflowing() && ++step < VALID_SIZES.length) { tables.forEach(releaseColumns); applySize(VALID_SIZES[step]); setAllColumns(); }
+                    if (isLandscape) card.style.removeProperty('transform');
                 });
             };
         </script></body></html>""".replace('__MAX_BODY_SIZE__', str(card_layout.MAX_FONT)))

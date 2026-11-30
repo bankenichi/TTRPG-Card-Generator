@@ -21,13 +21,22 @@ def text_pdf(path, text):
 
 
 class CompactPdfTest(unittest.TestCase):
-    def test_native_mask_rendering_rejects_multi_sheet_jobs(self):
+    def test_several_sheets_print_in_one_call(self):
+        import json
+        from card_engine import generate_html
         from pdf_export import _render_batch
+        from pypdf import PdfReader
         with tempfile.TemporaryDirectory() as temp:
-            source=Path(temp,'deck.html')
-            source.write_text('<html><body><div class="page">one</div><div class="page">two</div><script></script></body></html>',encoding='utf-8')
-            with self.assertRaisesRegex(ValueError,'one sheet per job'):
-                _render_batch({'document':str(source),'pdf':str(Path(temp,'deck.pdf')),'first_sheet':1})
+            items=[{'name':f'Focus {n}','entries':[f'Rule {n} lets the bearer cast instantaneous spells.']} for n in range(12)]
+            Path(temp,'items.json').write_text(json.dumps({'item':items}),encoding='utf-8')
+            generate_html({'datasets':[{'file':str(Path(temp,'items.json'))}]},str(Path(temp,'deck.html')))
+            for verify in (False,True):
+                result=_render_batch({'document':str(Path(temp,'deck.html')),'pdf':str(Path(temp,'deck.pdf')),'first_sheet':1,'verify':verify})
+                reader=PdfReader(result['parts'][0])
+                self.assertEqual(len(reader.pages),2)
+                self.assertTrue(all(tuple(map(float,page.mediabox))==(0.0,0.0,612.0,792.0) for page in reader.pages))
+                self.assertIn('FOCUS 11',reader.pages[1].extract_text().upper())
+                self.assertEqual([record['sheet'] for record in result['sheets']],[1,2])
 
     def test_overflow_checks_visible_content_instead_of_empty_margins(self):
         from playwright.sync_api import sync_playwright

@@ -86,7 +86,29 @@ html,body{margin:0!important;padding:0!important;background:white!important}
 .deck-navigation{display:none!important}
 *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
 .content-inner,.content-inner *{orphans:1!important;widows:1!important}
+.page{contain:strict!important}
 """
+# The containment: several sheets are printed in one call (pdf_export.PRINT_GROUP_SHEETS),
+# and a sheet that is one fragment of a longer print had its two-column cards balanced
+# differently than when printed alone. Contained, each sheet lays out on its own.
+
+# Chromium loads a mask image (the card icon, watermark and divider) only for what is on
+# screen when printing starts, and applies the rest after the print: on every sheet below
+# the first those elements printed as solid boxes of their colour. Decoding every mask the
+# page uses first means the print finds them all ready.
+DECODE_MASKS = r"""async () => {
+  const uris = new Set();
+  for (const element of document.querySelectorAll('*'))
+    for (const pseudo of [null, '::before', '::after']) {
+      const style = getComputedStyle(element, pseudo);
+      for (const value of [style.maskImage, style.webkitMaskImage]) {
+        const found = /url\("([^"]+)"\)/.exec(value || '');
+        if (found) uris.add(found[1]);
+      }
+    }
+  await Promise.all([...uris].map(uri => { const image = new Image(); image.src = uri; return image.decode().catch(() => null); }));
+  return uris.size;
+}"""
 # The last rule: left to its defaults (two lines each), a browser may break a
 # two-column card's text differently when it prints than it did on screen. On
 # screen the WebView lets a paragraph leave one line in a column when that is

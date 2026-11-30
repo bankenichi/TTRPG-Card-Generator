@@ -3,10 +3,11 @@
 How an export runs:
 
 1. The deck's sheets are shared out over worker processes. Each worker keeps
-   one Chromium open and prints its sheets one per print call (see
-   PDF_BATCH_SHEETS), checking every sheet before and after printing.
-2. The workers' parts are merged and duplicate resources removed.
-3. Every page of the merged file is checked again, in parallel.
+   one Chromium open and prints its sheets 16 per print call (see
+   PRINT_GROUP_SHEETS), refusing any card that overflows; the first print
+   call's sheets, or every sheet in VERIFY, are checked before and after printing.
+2. The workers' parts are joined (pdf_pages.merge_parts).
+3. In VERIFY, every page of the merged file is checked again, in parallel.
 4. The working folder is removed, whether the export finished or not.
 """
 import hashlib
@@ -23,11 +24,16 @@ import uuid
 ROOT = Path(__file__).resolve().parent
 JOBS = ROOT / '.pdf-jobs'
 DPI = 300
-# One sheet per print call. Re-tested on 2026-11-29 with Chromium 148: when
-# one call spans several sheets, the masked icon, watermark and divider leave
-# opaque rectangles on the later pages (up to 12% of a page's pixels differ
-# from the same sheet printed alone).
-PDF_BATCH_SHEETS = 1
+# Sheets per print call. A call costs about 200 ms whatever it holds, so sheets
+# are printed 16 at a time (34 ms a sheet on a desktop). Two things used to make
+# a later sheet of a call print differently from the same sheet printed alone:
+# Chromium loads a mask image only for what is on screen when printing starts
+# and applies the rest after the call (the icon, watermark and divider of later
+# sheets became solid boxes; see pdf_layout.DECODE_MASKS), and it balanced a
+# two-column card differently when its sheet was one fragment of a longer
+# print (pdf_layout.PRINT_SHEET_CSS contains each sheet). With both handled the
+# full library prints alike either way (1,595 sheets checked, 2/255 at most).
+PRINT_GROUP_SHEETS = 16
 # Sheets are laid out at their real size: one device pixel per CSS pixel, the
 # scale every Chromium prints at and the one the Android exporter fits at, so
 # the layout that is fitted and checked is the layout that prints, and it is
@@ -276,6 +282,31 @@ def _sheet_documents(sources):
         yield head+sheets[index]+tail
 
 
+def _sheet_groups(job,size=PRINT_GROUP_SHEETS):
+    """(sheet count, document) for every print call: up to `size` sheets that share a head."""
+    from deck_output import split_document
+    def sheets():
+        if job.get('sources') is None:
+            for document in job['documents']:
+                head,parts,tail=split_document(document)
+                for part in parts:yield head,tail,part
+        else:
+            current=None
+            for filename,index in job['sources']:
+                if current is None or current[0]!=filename:
+                    current=(filename,split_document(Path(filename).read_text(encoding='utf-8')))
+                head,parts,tail=current[1]
+                yield head,tail,parts[index]
+    group=[]
+    for head,tail,part in sheets():
+        if group and ((head,tail)!=group[0][:2] or len(group)==size):
+            yield len(group),group[0][0]+''.join(item[2] for item in group)+group[0][1]
+            group=[]
+        group.append((head,tail,part))
+    if group:
+        yield len(group),group[0][0]+''.join(item[2] for item in group)+group[0][1]
+
+
 def _answer_fonts(route):
     """Serve the bundled fonts to the sheet; nothing else leaves the page."""
     from render_assets import font_response
@@ -285,7 +316,7 @@ def _answer_fonts(route):
 
 
 def _render_sheets(job, progress=None):
-    """Print a run of sheets with one Chromium, one sheet per print call.
+    """Print a run of sheets with one Chromium, PRINT_GROUP_SHEETS sheets per print call.
 
     For every sheet: refit with the bundled fonts, refuse any overflowing
     card, check the 3x3 Letter layout, print, check that printing left the
@@ -294,7 +325,7 @@ def _render_sheets(job, progress=None):
     """
     from playwright.sync_api import sync_playwright,Error as BrowserError
     from pypdf import PdfReader,PdfWriter
-    from pdf_layout import CAPTURE_LAYOUT,CHECK_OVERFLOW,PRINT_SHEET_CSS,background_plates,validate_layout,text_signature
+    from pdf_layout import CAPTURE_LAYOUT,CHECK_OVERFLOW,DECODE_MASKS,PRINT_SHEET_CSS,background_plates,validate_layout,text_signature
     from render_assets import font_response
     from pdf_fills import coalesce_native_fills
     sources=job.get('sources')
@@ -321,52 +352,55 @@ def _render_sheets(job, progress=None):
                         path=Path(job['pdf']) if not parts else Path(job['pdf']).with_name(f"{Path(job['pdf']).stem}-{len(parts):03d}.pdf")
                         compact_pdf(writer);writer.write(path);writer.close()
                         parts.append(str(path));writer=PdfWriter();pending=0
-                    for offset,document in enumerate(job['documents'] if sources is None else _sheet_documents(sources)):
-                        sheet=job['first_sheet']+offset
+                    first=job['first_sheet']
+                    for count,document in _sheet_groups(job,job.get('group_sheets',PRINT_GROUP_SHEETS)):
                         if job.get('owner') and not _pid_running(job['owner']):
                             raise RuntimeError('The export was stopped')
-                        if document.count('<div class="page">')!=PDF_BATCH_SHEETS:
-                            raise ValueError('Native PDF mask rendering requires one sheet per print call')
                         page.set_content(document,wait_until='load',timeout=120000)
                         page.add_style_tag(content=PRINT_SHEET_CSS+('html{zoom:%d}'%zoom if zoom!=1 else ''))
                         page.evaluate(FIT_CARDS)
                         overflow=page.evaluate(CHECK_OVERFLOW)
                         if overflow:raise ValueError('Card content overflows its rendered bounds: '+', '.join(overflow[:5]))
-                        full=verify or sheet==1        # see VERIFY
+                        full=verify or first==1        # see VERIFY: the first print call's sheets are checked in full
                         if full:
                             before=_unzoomed(page.evaluate(CAPTURE_LAYOUT,False),zoom);validate_layout(before)
-                            if len(before)!=1:raise ValueError('PDF sheet count differs from the fitted HTML')
+                            if len(before)!=count:raise ValueError('PDF sheet count differs from the fitted HTML')
                         if evidence:
                             evidence.mkdir(parents=True,exist_ok=True)
-                            (evidence/f"sheet-{sheet:04d}.layout.json").write_text(json.dumps(_unzoomed(page.evaluate(CAPTURE_LAYOUT,True),zoom)[0],ensure_ascii=False),encoding='utf-8')
-                            if selected is None or sheet in selected:
-                                from PIL import Image
-                                shot=Image.open(io.BytesIO(page.locator('.page').first.screenshot(animations='disabled',timeout=120000)))
-                                shot.resize((round(8.5*DPI),11*DPI),Image.LANCZOS).save(evidence/f"sheet-{sheet:04d}.png")
+                            for index,layout in enumerate(_unzoomed(page.evaluate(CAPTURE_LAYOUT,True),zoom)):
+                                (evidence/f"sheet-{first+index:04d}.layout.json").write_text(json.dumps(layout,ensure_ascii=False),encoding='utf-8')
+                                if selected is None or first+index in selected:
+                                    from PIL import Image
+                                    shot=Image.open(io.BytesIO(page.locator('.page').nth(index).screenshot(animations='disabled',timeout=120000)))
+                                    shot.resize((round(8.5*DPI),11*DPI),Image.LANCZOS).save(evidence/f"sheet-{first+index:04d}.png")
                         backgrounds.update(page.evaluate(RASTER_BACKGROUNDS,[backgrounds,background_plates(document)]))
+                        page.evaluate(DECODE_MASKS)
                         buffer=page.pdf(format='Letter',print_background=True,prefer_css_page_size=True,
                             scale=1/zoom,margin={'top':'0','right':'0','bottom':'0','left':'0'},tagged=False,outline=False)
                         if full and before!=_unzoomed(page.evaluate(CAPTURE_LAYOUT,False),zoom):
                             raise ValueError('Printing changed the fitted HTML card layout')
                         reader=PdfReader(io.BytesIO(buffer))
-                        if len(reader.pages)!=1:raise ValueError('PDF sheet count differs from the fitted HTML')
-                        if tuple(map(float,reader.pages[0].mediabox)) != (0.0,0.0,612.0,792.0):
-                            raise ValueError('PDF sheet dimensions differ from Letter paper')
-                        record={'sheet':sheet}
-                        if full:
-                            layout=before[0]
-                            # Printing lays the sheet out again; the glyphs must be on the lines that were fitted and checked.
-                            verify_positions(reader.pages[0],layout,sheet)
-                            record.update({'cards':len(layout['cards']),
-                                'text_signature':text_signature(''.join(card['text'] for card in layout['cards'])),
-                                'layout_sha256':hashlib.sha256(json.dumps(layout,sort_keys=True).encode()).hexdigest(),'layout_unchanged':True,
-                                # Preserve native provenance, then freeze the guarded fill union.
-                                'native_pdf_content_sha256':_content_hash(reader.pages[0])})
-                        writer.append(reader,import_outline=False)
-                        record['pdf_background_fill_joins']=coalesce_native_fills(writer.pages[-1],writer)
-                        if full:record['pdf_content_sha256']=_content_hash(writer.pages[-1])
-                        records.append(record);pending+=1
-                        if pending>=PART_SHEETS:close_part()
+                        if len(reader.pages)!=count:raise ValueError('PDF sheet count differs from the fitted HTML')
+                        for index,printed in enumerate(reader.pages):
+                            sheet=first+index
+                            if tuple(map(float,printed.mediabox)) != (0.0,0.0,612.0,792.0):
+                                raise ValueError('PDF sheet dimensions differ from Letter paper')
+                            record={'sheet':sheet}
+                            if full:
+                                layout=before[index]
+                                # Printing lays the sheet out again; the glyphs must be on the lines that were fitted and checked.
+                                verify_positions(printed,layout,sheet)
+                                record.update({'cards':len(layout['cards']),
+                                    'text_signature':text_signature(''.join(card['text'] for card in layout['cards'])),
+                                    'layout_sha256':hashlib.sha256(json.dumps(layout,sort_keys=True).encode()).hexdigest(),'layout_unchanged':True,
+                                    # Preserve native provenance, then freeze the guarded fill union.
+                                    'native_pdf_content_sha256':_content_hash(printed)})
+                            writer.add_page(printed)
+                            record['pdf_background_fill_joins']=coalesce_native_fills(writer.pages[-1],writer)
+                            if full:record['pdf_content_sha256']=_content_hash(writer.pages[-1])
+                            records.append(record);pending+=1
+                            if pending>=PART_SHEETS:close_part()
+                        first+=count
                         if progress:progress(len(records))
                     if pending or not parts:close_part()
                     return {'state':'complete','chromium':version,'exact_text_metrics':exact,'sheets':records,'parts':parts}
@@ -378,11 +412,8 @@ def _render_sheets(job, progress=None):
 
 
 def _render_batch(job):
-    """Print the sheets of one document; kept for single-sheet callers and tests."""
-    from deck_output import split_document
-    head,sheets,tail=split_document(Path(job['document']).read_text(encoding='utf-8'))
-    if len(sheets)!=1:raise ValueError('Native PDF mask rendering requires one sheet per job')
-    return _render_sheets(dict(job,documents=[head+sheets[0]+tail]))
+    """Print the sheets of one document; kept for callers and tests that have a single file."""
+    return _render_sheets(dict(job,documents=[Path(job['document']).read_text(encoding='utf-8')]))
 
 
 def _check_pages(job):
