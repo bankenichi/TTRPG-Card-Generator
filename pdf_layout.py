@@ -119,14 +119,27 @@ DECODE_MASKS = r"""async () => {
 
 # Every font face is loaded before anything is measured: the fit script gives
 # each element the face made for its size (render_assets.font_css), and a face
-# that is still loading would be measured as some other font.
+# that is still loading would be measured as some other font. Once every face is
+# loaded (the Android exporter keeps its page from one print call to the next)
+# there is nothing to wait for, and waiting would cost a layout: document.fonts.ready
+# lays the sheets just swapped in out at their default sizes, which the fit then
+# changes at once (15% of a desktop fit).
+# The exporters also give the fit script a first guess for each card's size (fit_guess.js, with the
+# model in fit_guess.json): read from the card's text, it starts each card's search where the card is
+# expected to settle, so the search lays it out fewer times. The guess only moves where the search
+# starts; the sizes it finds are the same.
+_GUESS = (Path(__file__).resolve().parent / 'fit_guess.js').read_text(encoding='utf-8').strip()
+_GUESS_MODEL = (Path(__file__).resolve().parent / 'fit_guess.json').read_text(encoding='utf-8').strip()
 FIT_CARDS = """async()=>{
-    await Promise.all([...document.fonts].map(face=>face.load()));
-    await document.fonts.ready;
+    if(!window.fitGuess)window.fitGuess=(__GUESS__)(__GUESS_MODEL__);
+    if(![...document.fonts].every(face=>face.status==='loaded')){
+        await Promise.all([...document.fonts].map(face=>face.load()));
+        await document.fonts.ready;
+    }
     if(window.fitCards)await window.fitCards();
     else if(typeof window.onload==='function')await window.onload();
     window.cardLayoutReady=true;
-}"""
+}""".replace('__GUESS_MODEL__', _GUESS_MODEL).replace('__GUESS__', _GUESS)
 
 # A card background drawn through an SVG filter (the parchment texture) is
 # rasterized by Chromium at print resolution for every card on every sheet:

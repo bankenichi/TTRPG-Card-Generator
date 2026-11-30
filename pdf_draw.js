@@ -348,6 +348,9 @@
 
     // ---- the sheets ----
     for (const page of document.querySelectorAll('.page')) {
+        // Only cards are drawn: anything else on a sheet (a card back, say) leaves the sheet to Chromium's print.
+        for (const other of page.querySelectorAll(':scope > :not(.card-slot), .card-slot > :not(.card)'))
+            out.unsupported.push('sheet holds ' + (other.className || other.tagName.toLowerCase()));
         const origin = page.getBoundingClientRect();
         const ops = ['.23999999 0 0 -.23999999 0 792 cm', 'q', '3.125 0 0 3.125 0 0 cm', '1 1 1 RG 1 1 1 rg', '0 0 816 1056 re', 'f', 'Q'];
         for (const card of page.querySelectorAll('.card')) {

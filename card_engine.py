@@ -893,10 +893,11 @@ def _deck_script():
                     return right > left ? right - left : 0;
                 };
                 // Per column: the first cell that spans only it, that cell's width, and the widest text in such cells.
-                const measureColumns = (table) => {
+                // withText: also the widest wrapped line in each column (only the min-content measurement uses it).
+                const measureColumns = (table, withText = false) => {
                     const first = [], cells = [], text = [];
                     for (const row of table.rows) { let index = 0; for (const cell of row.cells) {
-                        if (cell.colSpan === 1) { if (!first[index]) { first[index] = cell; cells[index] = cell.getBoundingClientRect().width; } text[index] = Math.max(text[index] || 0, textWidth(cell)); }
+                        if (cell.colSpan === 1) { if (!first[index]) { first[index] = cell; cells[index] = cell.getBoundingClientRect().width; } if (withText) text[index] = Math.max(text[index] || 0, textWidth(cell)); }
                         index += cell.colSpan; } }
                     const count = Math.max(0, ...[...table.rows].map(row => sum([...row.cells].map(cell => cell.colSpan))));
                     for (let index = 0; index < count; index++) if (!first[index]) return null;
@@ -928,7 +929,7 @@ def _deck_script():
                     if (!natural) return;
                     const extra = around(natural.first);
                     table.style.width = 'max-content'; const unwrapped = measureColumns(table);
-                    table.style.width = 'min-content'; const wrapped = measureColumns(table);
+                    table.style.width = 'min-content'; const wrapped = measureColumns(table, true);
                     table.style.width = kept;
                     const widths = columnWidths(table, natural, extra, unwrapped, wrapped);
                     if (!widths) return;
@@ -1017,9 +1018,11 @@ def _deck_script():
                         if (high - low <= 1) return high;
                         if (tries > 3 || !(result.need > 0)) { probe = (low + high) >> 1; continue; }
                         const size = VALID_SIZES[probe], grown = (index) => result.need * (VALID_SIZES[index] / size) ** 2 * lineHeight(VALID_SIZES[index]) / lineHeight(size);
-                        let next = low + 1;
-                        while (next < high - 1 && grown(next) > result.have) next++;
-                        probe = next;
+                        // The largest size expected to fit; the size above it, expected to overflow, is tried first, so the
+                        // search usually ends on the size it settles on and the card need not be laid out at it again.
+                        let fit = low + 1;
+                        while (fit < high && grown(fit) > result.have) fit++;
+                        probe = fit - 1 > low ? fit - 1 : fit;
                     }
                 }
                 const fitAll = (group, guess) => {
@@ -1030,11 +1033,18 @@ def _deck_script():
                         active = active.filter(entry => !entry.next.done);
                     }
                 };
-                // The page's first card of each orientation is fitted alone, from the largest size (or from where the
-                // other orientation's first card settled), and the rest start where it settled: such cards are much alike.
-                const settled = {};
-                for (const job of jobs) if (!(job.isLandscape in settled)) { fitAll([job], () => settled.false ?? settled.true ?? 0); settled[job.isLandscape] = Math.min(job.step, count - 1); job.first = true; }
-                fitAll(jobs.filter(job => !job.first), job => settled[job.isLandscape]);
+                // Where each search starts. The exporters supply window.fitGuess (pdf_layout.FIT_CARDS): the size a card's
+                // text is expected to settle on; the search starts one size above it, the size expected to overflow, so a
+                // good guess costs two layouts. Without it, the page's first card of each orientation is fitted alone, from
+                // the largest size (or from where the other orientation's first card settled), and the rest start where it
+                // settled: such cards are much alike.
+                if (typeof window.fitGuess === 'function') {
+                    fitAll(jobs, job => Math.max(0, Math.min(count - 1, window.fitGuess(job.card, VALID_SIZES) - 1)));
+                } else {
+                    const settled = {};
+                    for (const job of jobs) if (!(job.isLandscape in settled)) { fitAll([job], () => settled.false ?? settled.true ?? 0); settled[job.isLandscape] = Math.min(job.step, count - 1); job.first = true; }
+                    fitAll(jobs.filter(job => !job.first), job => settled[job.isLandscape]);
+                }
                 // Every card at its size, then every table's columns as setColumns sets them, each measurement taken for all tables in one layout.
                 jobs.forEach(job => job.applySize(VALID_SIZES[Math.min(job.step, count - 1)]));
                 const states = jobs.flatMap(job => job.tables).map(table => ({table, natural: measureColumns(table), kept: table.style.width})).filter(state => state.natural);
@@ -1042,7 +1052,7 @@ def _deck_script():
                 states.forEach((state, index) => { state.extra = state.natural.first.map((cell, column) => cell.getBoundingClientRect().width - rulers[index][column].getBoundingClientRect().width); });
                 rulers.flat().forEach(placed => placed.remove());
                 states.forEach(state => { state.table.style.width = 'max-content'; }); states.forEach(state => { state.unwrapped = measureColumns(state.table); });
-                states.forEach(state => { state.table.style.width = 'min-content'; }); states.forEach(state => { state.wrapped = measureColumns(state.table); });
+                states.forEach(state => { state.table.style.width = 'min-content'; }); states.forEach(state => { state.wrapped = measureColumns(state.table, true); });
                 const placed = [];
                 states.forEach(state => { state.table.style.width = state.kept; const widths = columnWidths(state.table, state.natural, state.extra, state.unwrapped, state.wrapped); if (widths) placed.push([state.table, widths]); });
                 placed.forEach(([table, widths]) => placeColumns(table, widths));
