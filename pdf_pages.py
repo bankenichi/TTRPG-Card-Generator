@@ -169,7 +169,8 @@ def _times(m, n):
             m[4] * n[0] + m[5] * n[2] + n[4], m[4] * n[1] + m[5] * n[3] + n[5])
 
 
-def _origins(data, resources, frame, depth, out):
+def _origins(data, resources, frame, depth, out, plain=None):
+    plain = set() if plain is None else plain   # forms already seen to draw no text: skipped
     data = LIGATURE.sub(b' ', data)
     if UNREADABLE.search(data) or depth > 8:
         return False
@@ -215,10 +216,15 @@ def _origins(data, resources, frame, depth, out):
             name = operands[-1].decode('latin-1') if operands else ''
             if name not in forms:
                 return False
-            item = forms[name].get_object()
-            if item.get('/Subtype') == '/Form':
+            reference = forms[name]
+            key = getattr(reference, 'idnum', None)
+            item = reference.get_object()
+            if item.get('/Subtype') == '/Form' and (key is None or key not in plain):
                 inner = _times(tuple(map(float, item['/Matrix'])), frame) if '/Matrix' in item else frame
-                if not _origins(item.get_data(), item.get('/Resources', resources), inner, depth + 1, out):
+                content = item.get_data()
+                if b'BT' not in content and b'Do' not in content:
+                    if key is not None: plain.add(key)
+                elif not _origins(content, item.get('/Resources', resources), inner, depth + 1, out, plain):
                     return False
         elif token in UNFOLLOWED:
             return False

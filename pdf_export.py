@@ -3,9 +3,11 @@
 How an export runs:
 
 1. The deck's sheets are shared out over worker processes. Each worker keeps
-   one Chromium open and prints its sheets 16 per print call (see
-   PRINT_GROUP_SHEETS), refusing any card that overflows; the first print
-   call's sheets, or every sheet in VERIFY, are checked before and after printing.
+   one Chromium open and lays its sheets out 16 at a time (see
+   PRINT_GROUP_SHEETS), refusing any card that overflows. pdf_draw.js then writes
+   their PDF content straight from the fitted page (pdf_writer, see DRAW); what
+   it does not cover Chromium prints. The first call's sheets, or every sheet in
+   VERIFY, are checked in full.
 2. The workers' parts are joined (pdf_pages.merge_parts).
 3. In VERIFY, every page of the merged file is checked again, in parallel.
 4. The working folder is removed, whether the export finished or not.
@@ -71,6 +73,10 @@ PART_SHEETS = 24
 # text differently would break. VERIFY (the tests, the parity runs, evidence) checks every
 # sheet that way and then every page of the merged file.
 VERIFY = os.environ.get('TTRPG_VERIFY_EXPORT') == '1'
+# Sheets are drawn into the PDF by pdf_draw.js (pdf_writer) rather than printed by Chromium, which on a
+# desktop takes 40 ms a sheet to repaint what is already laid out. A sheet the drawing does not cover
+# (pdf_draw.js names what) is printed as before. TTRPG_CHROMIUM_PRINT=1 prints every sheet.
+DRAW = os.environ.get('TTRPG_CHROMIUM_PRINT') != '1'
 WORK_PREFIX = '.render-'
 os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(ROOT / "pdf-browser"))
 
@@ -315,6 +321,16 @@ def _answer_fonts(route):
     else:route.abort()
 
 
+def _draw_sheets(page,count):
+    """What pdf_draw.js writes for the page's sheets, or None when Chromium has to print them (see pdf_writer)."""
+    from pdf_writer import RUN_SCRIPT,draw_script
+    result=page.evaluate(RUN_SCRIPT)
+    if result=='install':
+        page.evaluate(draw_script());result=page.evaluate(RUN_SCRIPT)
+    if result['unsupported'] or len(result['pages'])!=count:return None
+    return result
+
+
 def _render_sheets(job, progress=None):
     """Print a run of sheets with one Chromium, PRINT_GROUP_SHEETS sheets per print call.
 
@@ -328,6 +344,7 @@ def _render_sheets(job, progress=None):
     from pdf_layout import CAPTURE_LAYOUT,CHECK_OVERFLOW,DECODE_MASKS,PRINT_SHEET_CSS,background_plates,validate_layout,text_signature
     from render_assets import font_response
     from pdf_fills import coalesce_native_fills
+    from pdf_writer import Drawings,write_part
     sources=job.get('sources')
     evidence=Path(job['evidence_dir']) if job.get('evidence_dir') else None
     selected=job.get('evidence_sheets')
@@ -346,7 +363,7 @@ def _render_sheets(job, progress=None):
                     page.emulate_media(media='screen')
                     exact=_exact_text_metrics(page)
                     zoom=LAYOUT_ZOOM if exact else ROUNDED_LAYOUT_ZOOM
-                    writer=PdfWriter();records=[];backgrounds={};pending=0;parts=[]
+                    writer=PdfWriter();records=[];backgrounds={};pending=0;parts=[];drawings=Drawings();drawn_sheets=0
                     def close_part():
                         nonlocal writer,pending
                         path=Path(job['pdf']) if not parts else Path(job['pdf']).with_name(f"{Path(job['pdf']).stem}-{len(parts):03d}.pdf")
@@ -374,12 +391,20 @@ def _render_sheets(job, progress=None):
                                     shot=Image.open(io.BytesIO(page.locator('.page').nth(index).screenshot(animations='disabled',timeout=120000)))
                                     shot.resize((round(8.5*DPI),11*DPI),Image.LANCZOS).save(evidence/f"sheet-{first+index:04d}.png")
                         backgrounds.update(page.evaluate(RASTER_BACKGROUNDS,[backgrounds,background_plates(document)]))
-                        page.evaluate(DECODE_MASKS)
-                        buffer=page.pdf(format='Letter',print_background=True,prefer_css_page_size=True,
-                            scale=1/zoom,margin={'top':'0','right':'0','bottom':'0','left':'0'},tagged=False,outline=False)
+                        # The sheets as pdf_draw.js writes them (see pdf_writer); Chromium prints what it cannot.
+                        drawn=_draw_sheets(page,count) if DRAW and zoom==1 else None
+                        if drawn is not None:
+                            if pending:close_part()
+                            path=Path(job['pdf']) if not parts else Path(job['pdf']).with_name(f"{Path(job['pdf']).stem}-{len(parts):03d}.pdf")
+                            write_part(drawn,drawings,path);parts.append(str(path))
+                            reader=PdfReader(path)
+                        else:
+                            page.evaluate(DECODE_MASKS)
+                            buffer=page.pdf(format='Letter',print_background=True,prefer_css_page_size=True,
+                                scale=1/zoom,margin={'top':'0','right':'0','bottom':'0','left':'0'},tagged=False,outline=False)
+                            reader=PdfReader(io.BytesIO(buffer))
                         if full and before!=_unzoomed(page.evaluate(CAPTURE_LAYOUT,False),zoom):
                             raise ValueError('Printing changed the fitted HTML card layout')
-                        reader=PdfReader(io.BytesIO(buffer))
                         if len(reader.pages)!=count:raise ValueError('PDF sheet count differs from the fitted HTML')
                         for index,printed in enumerate(reader.pages):
                             sheet=first+index
@@ -395,6 +420,11 @@ def _render_sheets(job, progress=None):
                                     'layout_sha256':hashlib.sha256(json.dumps(layout,sort_keys=True).encode()).hexdigest(),'layout_unchanged':True,
                                     # Preserve native provenance, then freeze the guarded fill union.
                                     'native_pdf_content_sha256':_content_hash(printed)})
+                            if drawn is not None:
+                                # Drawn sheets are their part as written: table fills are drawn whole, nothing to join.
+                                drawn_sheets+=1;record['pdf_background_fill_joins']=0
+                                if full:record['pdf_content_sha256']=record['native_pdf_content_sha256']
+                                records.append(record);continue
                             writer.add_page(printed)
                             record['pdf_background_fill_joins']=coalesce_native_fills(writer.pages[-1],writer)
                             if full:record['pdf_content_sha256']=_content_hash(writer.pages[-1])
@@ -403,7 +433,7 @@ def _render_sheets(job, progress=None):
                         first+=count
                         if progress:progress(len(records))
                     if pending or not parts:close_part()
-                    return {'state':'complete','chromium':version,'exact_text_metrics':exact,'sheets':records,'parts':parts}
+                    return {'state':'complete','chromium':version,'exact_text_metrics':exact,'sheets':records,'parts':parts,'drawn_sheets':drawn_sheets}
                 finally:
                     try:browser.close()
                     except BrowserError:pass
@@ -553,7 +583,8 @@ def render_pdf(files, output, progress=None, evidence_dir=None, evidence_sheets=
             'format':'native-vector','searchable_text':True,'layout_verified':verify,'text_verified':verify,
             'pixel_identical':False,'chromium':results[0]['chromium'],
             'exact_text_metrics':all(result.get('exact_text_metrics',True) for result in results),'seconds':round(time.monotonic()-started,2),
-            'bytes':output.stat().st_size,'sheets':records,'render_workers':len(jobs),**timing}
+            'bytes':output.stat().st_size,'sheets':records,'render_workers':len(jobs),
+            'drawn_sheets':sum(result.get('drawn_sheets',0) for result in results),**timing}
         _write_json(output.with_suffix('.verification.json'),result)
         if progress:progress({k:v for k,v in result.items() if k!='sheets'})
         return result
