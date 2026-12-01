@@ -111,11 +111,23 @@ class Drawings:
     def __init__(self, plates=None):
         self.forms, self.states, self.plates = {}, {}, {}
         self._plate_data = plates
+        self._packed = {}
 
     def learn(self, result):
         self.forms.update(result.get('forms', {}))
         self.states.update(result.get('states', {}))
         self.plates.update(result.get('plates', {}))
+
+    def packed(self, name):
+        """A form's bounding box, group entry and compressed content: the same in every part (a form is named after
+        what it holds), so they are made once in the process."""
+        found = self._packed.get(name)
+        if found is None:
+            body, group, box = (self.forms[name] + [None])[:3]
+            found = self._packed[name] = (' '.join(decimal(v) for v in box) if box else '-100000 -100000 100000 100000',
+                                          ' /Group << /Type /Group /S /Transparency /I true >>' if group else '',
+                                          zlib.compress(body.encode('latin-1'), LEVEL))
+        return found
 
     def bitmap(self, key):
         if self._plate_data is None:
@@ -147,7 +159,9 @@ def write_part(result, drawings, output):
         if kind == 'F':
             file = font_files[int(name[1:])]
             refs = {}
-            for key, body in _fonts.setdefault(file, _font_objects(file)):
+            if file not in _fonts:
+                _fonts[file] = _font_objects(file)
+            for key, body in _fonts[file]:
                 if isinstance(body, tuple):
                     refs[key] = add(body)
                 else:
@@ -161,11 +175,9 @@ def write_part(result, drawings, output):
         elif kind == 'G':
             number = add(f'<< {drawings.states[name]} >>')
         else:
-            body, group, box = (drawings.forms[name] + [None])[:3]
+            body = drawings.forms[name][0]
             resources = resources_for(body)
-            stream = zlib.compress(body.encode('latin-1'), LEVEL)
-            group = ' /Group << /Type /Group /S /Transparency /I true >>' if group else ''
-            box = ' '.join(decimal(v) for v in box) if box else '-100000 -100000 100000 100000'
+            box, group, stream = drawings.packed(name)
             number = add((f'<< /Type /XObject /Subtype /Form /BBox [{box}]{group} /Resources {resources} '
                           f'/Filter /FlateDecode /Length {len(stream)} >>', stream))
         done[name] = number
