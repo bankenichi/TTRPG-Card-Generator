@@ -142,18 +142,16 @@ class WorkbenchTest(unittest.TestCase):
         left = lambda seconds: self.page.evaluate(f'WorkbenchTools.timeLeft({seconds})')
         self.assertEqual([left(-2), left(4), left(12), left(47), left(95), left(150)],
                          ['a few seconds left', 'a few seconds left', 'about 10 s left', 'about 45 s left', 'about 2 min left', 'about 3 min left'])
-        # Entries a deck asks for: the catalog's counts, a filter keeping its share of the values.
-        entries = lambda datasets: self.page.evaluate('(d) => WorkbenchTools.expectedEntries({datasets: d})', datasets)
-        self.assertEqual(entries([{'name': 'Items', 'filters': {}}, {'name': 'Skills', 'filters': {}}]), 320)
-        self.assertEqual(entries([{'name': 'Skills', 'filters': {'ability': ['str']}}]), 10)
         # A rate learned on a small deck predicts a big one at its own size. Each run adds its seconds and count to the
         # totals, the older runs halved: a full library outweighs a small deck, a recent run an old one.
+        # A rate is offered for decks up to twice the biggest made: a small deck's overstates a big one.
         self.page.evaluate("WorkbenchTools.learn('secondsPerEntry', 10, 1000)")
         self.page.reload()
-        self.assertAlmostEqual(self.page.evaluate("WorkbenchTools.rate('secondsPerEntry') * 14000"), 140)
+        self.assertAlmostEqual(self.page.evaluate("WorkbenchTools.rate('secondsPerEntry', 1500) * 1500"), 15)
+        self.assertIsNone(self.page.evaluate("WorkbenchTools.rate('secondsPerEntry', 19000)"))
         self.page.evaluate("WorkbenchTools.learn('secondsPerEntry', 160, 20000)")
-        self.assertAlmostEqual(self.page.evaluate("WorkbenchTools.rate('secondsPerEntry')"), (5 + 160) / (500 + 20000))
-        self.assertIsNone(self.page.evaluate("WorkbenchTools.rate('secondsPerSheet')"))
+        self.assertAlmostEqual(self.page.evaluate("WorkbenchTools.rate('secondsPerEntry', 19000)"), (5 + 160) / (500 + 20000))
+        self.assertIsNone(self.page.evaluate("WorkbenchTools.rate('secondsPerSheet', 10)"))
 
     def test_time_left_follows_the_last_few_seconds(self):
         self.open()
