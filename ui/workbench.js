@@ -101,15 +101,17 @@
     const saved=timing(),weight=saved[name]?Math.min(saved[name+'Weight']||0,learnedWeight[name]||count):0;
     keepTiming({...saved,[name]:((saved[name]||0)*weight+seconds)/(weight+count),[name+'Weight']:weight+count});
   }
-  // What the note shows: the estimate, followed at between half a second and two seconds a second, so it never
-  // drops in chunks nor climbs; a correction is spread over the seconds that follow.
+  // What the note shows: the estimate, followed at between three quarters of a second and two seconds a second (up to
+  // three and a half while it is far above the estimate), so it never drops in chunks, stalls or climbs; a correction
+  // is spread over the seconds that follow.
   function steady(){
     let shown=null,at=0;
     return (left,now)=>{
       if(left===null||left===undefined||!isFinite(left))return shown;
       if(shown===null){shown=Math.max(0,left);at=now;return shown;}
       const dt=Math.max(0,(now-at)/1000),natural=shown-dt;at=now;
-      shown=Math.max(0,natural+Math.max(-dt,Math.min(0.5*dt,left-natural)));return shown;
+      const extra=1+Math.min(1.5,Math.max(0,natural-left)/10);
+      shown=Math.max(0,natural+Math.max(-extra*dt,Math.min(0.25*dt,left-natural)));return shown;
     };
   }
   function expectedEntries(payload){
@@ -126,10 +128,12 @@
   // Time left: the prediction (this device's seconds per entry or sheet times this deck's count), counted down. With
   // `follow` it hands over to the pace measured since the first report as the work gets done (half each halfway, all
   // pace at the end). With no prediction, the pace.
-  function estimator(predicted, follow = false, start = 0.1) {
+  function estimator(predicted, follow = false, start = 0.1, trust = 1) {
     // The pace over the recent half of the time (3 s at least): a burst at the start, such as many small categories
     // finishing at once on six processes, does not make the rest look quick. No pace before `start` of the work
     // (generation on a phone goes unevenly until about half: a device's first deck counts its seconds until then).
+    // `trust` (0..1): how far the prediction is to be believed once there is a pace, by how much the rate was learned
+    // on (a rate from a small deck says little of a big one: its fixed costs and smaller parallel share weigh more).
     const seen = [];
     return (fraction, elapsed) => {
       if (fraction > 0) seen.push([elapsed, fraction]);
@@ -141,7 +145,9 @@
         if (fraction > from[1] && elapsed > from[0]) pace = (1 - fraction) * (elapsed - from[0]) / (fraction - from[1]);
       }
       if (!predicted) return pace;
-      return pace === null || !follow ? predicted - elapsed : (1 - fraction) * (predicted - elapsed) + fraction * pace;
+      if (pace === null || !follow) return predicted - elapsed;
+      const believed = (1 - fraction) * Math.max(0, Math.min(1, trust));
+      return believed * (predicted - elapsed) + (1 - believed) * pace;
     };
   }
 
@@ -286,19 +292,19 @@
     if(kind==='Cards')generatedSignature=null;
     generating=true;renderSummary();setStatus(kind==='Cards'?'Generating your deck…':'Generating card backs…',false,true);
     const label=kind==='Cards'?'Generating your deck…':'Generating card backs…',started=performance.now();
-    const entries=expectedEntries(payload),perEntry=timing().secondsPerEntry,predicted=kind==='Cards'&&perEntry&&entries?perEntry*entries:null;
+    const entries=expectedEntries(payload),learned=timing(),perEntry=learned.secondsPerEntry,predicted=kind==='Cards'&&perEntry&&entries?perEntry*entries:null;
     // The server reports how far the deck has got (GET /generate-status: share done, seconds so far); the
     // note shows the time left at that rate. Until the first report, this device's last time for the same
-    // deck, if any, else the seconds so far. One small request a second, never two at once.
-    let live=null,asking=false;const estimate=estimator(predicted,true,0.5),show=steady();
+    // deck, if any, else the seconds so far. The note moves twice a second; one small request a second, never two at once.
+    let live=null,asking=false,ticks=0;const estimate=estimator(predicted,true,0.5,entries?(learned.secondsPerEntryWeight||0)/entries:0),show=steady();
     const ask=async()=>{if(asking||kind!=='Cards')return;asking=true;try{const answer=await (await fetch('/generate-status')).json();
       if(answer.state==='generating')live={fraction:answer.fraction,elapsed:answer.elapsed,at:performance.now()};}catch(_){}finally{asking=false;}};
     const tick=()=>{
       const elapsed=(performance.now()-started)/1000;
       const left=show(estimate(live?live.fraction:0,live?live.elapsed+(performance.now()-live.at)/1000:elapsed),performance.now());
-      activity(left===null?`${label} ${Math.floor(elapsed)} s`:`${label} ${timeLeft(left)}`,{busy:true});ask();
+      activity(left===null?`${label} ${Math.floor(elapsed)} s`:`${label} ${timeLeft(left)}`,{busy:true});if(ticks++%2===0)ask();
     };
-    tick();const ticker=setInterval(tick,1000);
+    tick();const ticker=setInterval(tick,500);
     $(kind==='Cards'?'result-panel':'backs-panel').hidden=true;
     try {
       const result=await post(kind==='Cards'?'/generate':'/generate_backs',payload);
@@ -322,7 +328,7 @@
     $('export-cards').disabled=true;$('export-backs').disabled=true;$('summary-export').disabled=true;
     activity('Preparing your PDF…',{busy:true});reveal('export-panel');
     try {
-      const job=await post('/export-pdf',{kind}),started=performance.now(),perSheet=timing().secondsPerSheet,show=steady();let estimate=null;
+      const job=await post('/export-pdf',{kind}),started=performance.now(),learned=timing(),perSheet=learned.secondsPerSheet,show=steady();let estimate=null;
       if(config.platform==='android'&&window.AndroidUI?.beginExport)window.AndroidUI.beginExport(job.id);
       let result;
       do {
@@ -333,7 +339,7 @@
         $('export-progress-label').textContent=total?`${complete} / ${total} pages`:'';
         if(total){$('export-progress').max=total;$('export-progress').value=complete;}
         $('export-heading').textContent=result.phase==='assembling'?'Finishing your PDF':'Creating your PDF';
-        if(total&&!estimate)estimate=estimator(perSheet?total*perSheet:null,true);
+        if(total&&!estimate)estimate=estimator(perSheet?total*perSheet:null,true,0.1,(learned.secondsPerSheetWeight||0)/total);
         const elapsed=(performance.now()-started)/1000,left=estimate?show(estimate(complete/total,elapsed),performance.now()):null;
         activity(result.phase==='assembling'?'Finishing your PDF…':total?`Exporting PDF… ${complete} / ${total}${left===null?'':' · '+timeLeft(left)}`:'Preparing your PDF…',{busy:true});
       } while(result.state!=='complete');

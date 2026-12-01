@@ -180,13 +180,21 @@ class WorkbenchTest(unittest.TestCase):
 
     def test_the_note_counts_down_steadily_whatever_the_estimate_does(self):
         self.open()
-        # Each second the shown time falls by half a second to two, never more, never climbs: an estimate 12 s lower
-        # all at once (the S26 export fell 5 s in one step) is caught up over the seconds that follow.
+        # Each second the shown time falls by three quarters of a second to two (three and a half while far above the
+        # estimate), never climbs: an estimate 12 s lower all at once (the S26 export fell 5 s in one step) is caught up
+        # over the seconds that follow.
         shown = self.page.evaluate("""() => { const s = WorkbenchTools.steady();
             return [[30, 0], [29, 1], [17, 2], [16, 3], [15, 4], [14, 5], [13, 6], [30, 7], [30, 8], [null, 9]].map(([left, t]) => s(left, t * 1000)); }""")
-        self.assertEqual(shown, [30, 29, 27, 25, 23, 21, 19, 18.5, 18, 18])
+        self.assertEqual([round(v, 3) for v in shown], [30, 29, 25.9, 23.01, 20.309, 17.778, 15.4, 14.65, 13.9, 13.9])
         steps = [round(a - b, 3) for a, b in zip(shown, shown[1:])]
-        self.assertTrue(all(0 <= step <= 2 for step in steps), steps)
+        self.assertTrue(all(0 <= step <= 3.5 for step in steps), steps)
+        # A rate learned on a deck a tenth the size is believed a tenth as much once there is a pace: the S26's full
+        # library predicted from an SRD run (29 s for 18) follows the pace it is seen to go at.
+        # (Until half the work, generation has no pace: the prediction alone, either way.)
+        trusted = self.page.evaluate("() => { const e = WorkbenchTools.estimator(29, true, 0.5, 1); return [e(0.2, 2), e(0.5, 6), e(0.8, 12)]; }")
+        doubted = self.page.evaluate("() => { const e = WorkbenchTools.estimator(29, true, 0.5, 0.08); return [e(0.2, 2), e(0.5, 6), e(0.8, 12)]; }")
+        self.assertEqual([round(v) for v in trusted], [27, 15, 7])
+        self.assertEqual([round(v) for v in doubted], [27, 7, 4])
 
     def test_restore_reset_and_custom_artwork_payloads(self):
         self.open()
