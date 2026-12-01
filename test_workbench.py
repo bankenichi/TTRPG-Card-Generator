@@ -33,6 +33,7 @@ class WorkbenchTest(unittest.TestCase):
                         'Skills': {'file': 'skills.json', 'filters': {'ability': ['str', 'dex']}}}
         self.html = render_workbench(json.dumps(self.catalog), json.dumps({
             'backgrounds': ['parchment-background.svg'], 'watermarks': ['watermark-emblem.svg'], 'cardBacks': ['card-back.svg']}))
+        self.replies = {}
         self.context.route('**/*', self.route)
 
     def tearDown(self):
@@ -48,6 +49,8 @@ class WorkbenchTest(unittest.TestCase):
             route.fulfill(body=render_about(), content_type='text/html')
         elif path.startswith(('/icons/', '/fonts/')) and (ROOT / path[1:]).is_file():
             route.fulfill(path=str(ROOT / path[1:]))
+        elif path in self.replies:
+            route.fulfill(body=json.dumps(self.replies[path]), content_type='application/json')
         elif path.endswith('.html'):
             route.fulfill(body='<html><body style="margin:0"><p>Original sheet</p></body></html>', content_type='text/html')
         else:
@@ -72,7 +75,9 @@ class WorkbenchTest(unittest.TestCase):
         self.page.get_by_role('link',name='About & licenses').click()
         self.page.get_by_role('heading',name='About & licenses').wait_for()
         self.assertEqual(self.page.get_by_text(phrase,exact=False).count(),1)
-        self.assertEqual(self.page.locator('section[aria-labelledby="srd-attribution"] p').inner_text(),expected)
+        self.assertEqual(self.page.locator('section[aria-labelledby="srd-attribution"] p').first.inner_text(),expected)
+        # CC BY 4.0 asks for an indication of changes; it sits under the attribution, apart from it.
+        self.assertIn('Changes:',self.page.locator('section[aria-labelledby="srd-attribution"] p.help').inner_text())
         self.assertEqual(self.page.get_by_role('link',name='https://creativecommons.org/licenses/by/4.0/legalcode').get_attribute('href'),'https://creativecommons.org/licenses/by/4.0/legalcode')
         self.page.set_viewport_size({'width':390,'height':844})
         self.assertFalse(self.page.evaluate('document.documentElement.scrollWidth>innerWidth'))
@@ -91,6 +96,39 @@ class WorkbenchTest(unittest.TestCase):
         self.assertEqual(self.payload()['datasets'], [{'name': 'Items', 'file': ['pt.json'], 'filters': {}}])
         self.page.get_by_role('checkbox', name='Official', exact=True).check()
         self.assertEqual(len(self.payload()['datasets']), 2)
+
+    def test_select_all_and_the_generated_deck_replaces_the_generate_button(self):
+        self.replies = {'/generate': {'card_count': 1883, 'item_count': 1488, 'sheet_count': 214,
+                                      'preview': '/Custom_Deck_Cards.html', 'type_counts': {'Spell': 339}},
+                        '/export-pdf': {'id': 'job'},
+                        '/export-status': {'state': 'complete', 'total_sheets': 214, 'completed_sheets': 214,
+                                           'bytes': 3264660, 'download': '/exports/cards.pdf'}}
+        self.open()
+        select_all = self.page.locator('#select-all')
+        self.assertEqual(select_all.inner_text(), 'Select all')
+        select_all.click()
+        self.assertEqual(self.page.locator('#selected-count').inner_text(), '2 selected')
+        self.assertEqual(select_all.inner_text(), 'Clear all')
+        select_all.click()
+        self.assertEqual(self.page.locator('#selected-count').inner_text(), '0 selected')
+        select_all.click()
+        # Generating: the floating note reports the result, and the sticky panel now offers the deck.
+        self.page.locator('#generateBtn').click()
+        self.page.wait_for_selector('#deck-actions:not([hidden])')
+        self.assertTrue(self.page.locator('#generateBtn').is_hidden())
+        self.assertEqual(self.page.locator('#activity').inner_text(), '1,883 cards ready · 214 sheets')
+        self.assertEqual(self.page.locator('#summary-open').get_attribute('href'), '/Custom_Deck_Cards.html')
+        # Exporting from that panel ends with the size of the PDF.
+        self.page.locator('#summary-export').click()
+        self.page.wait_for_function("document.getElementById('activity').textContent.startsWith('PDF ready')")
+        self.assertEqual(self.page.locator('#activity').inner_text(), 'PDF ready · 3.3 MB')
+        self.assertTrue(self.page.locator('#pdf-download').is_visible())
+        # A changed selection is a different deck: the panel asks to generate again, and changing it back restores it.
+        self.page.get_by_role('checkbox', name='Include Skills in deck', exact=True).uncheck()
+        self.assertTrue(self.page.locator('#deck-actions').is_hidden())
+        self.assertTrue(self.page.locator('#generateBtn').is_visible())
+        self.page.get_by_role('checkbox', name='Include Skills in deck', exact=True).check()
+        self.assertTrue(self.page.locator('#deck-actions').is_visible())
 
     def test_restore_reset_and_custom_artwork_payloads(self):
         self.open()

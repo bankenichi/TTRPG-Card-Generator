@@ -54,7 +54,7 @@ def package(source, destination):
                   'ATTRIBUTION.md':(source/'ATTRIBUTION.md').read_bytes(),
                   'DATA-LICENSE.md':LICENSE.encode(), 'README.md':README.encode()})
     for name,raw in files.items():
-        if re.search(rb'5e[. _-]?tools',name.encode()+raw,re.I):
+        if re.search(rb'5e[. _-]?tools|giddy',name.encode()+raw,re.I):
             raise ValueError('Unexpected distribution reference in '+name)
     destination.parent.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(destination,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as archive:
