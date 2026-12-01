@@ -156,11 +156,12 @@ class WorkbenchTest(unittest.TestCase):
     def test_time_left_follows_the_last_few_seconds(self):
         self.open()
         run = lambda steps: self.page.evaluate("(steps) => { const e = WorkbenchTools.eta(); return steps.map(([f, s]) => e(f, s)); }", steps)
-        # Galaxy S26 Ultra, full library export (1,840 pages, 23 s; in reality 20, 17, 14, 11, 7, 4 and 0 s were left).
+        # Galaxy S26 Ultra, full library export (1,840 pages, 23 s; in reality 20, 17, 14, 11, 7, 4 and 0 s were left):
+        # measured from when the pages began to come, over the last half of that time.
         s26 = [(0, 3), (240 / 1840, 6), (512 / 1840, 9), (768 / 1840, 12), (1008 / 1840, 16), (1376 / 1840, 19), (1808 / 1840, 23)]
-        self.assertEqual([None if v is None else round(v) for v in run(s26)], [None, 20, 16, 12, 12, 5, 0])
-        # A slow start (an A14 starting its printers: nothing for 30 s, then 7 pages a second) is forgotten within
-        # five seconds; nothing is said before a tenth is done.
+        self.assertEqual([None if v is None else round(v) for v in run(s26)], [None, None, 15, 12, 12, 5, 0])
+        # A slow start (an A14 starting its printers, or reading its library: nothing for 30 s, then 7 pages a second)
+        # is not counted; nothing is said before a tenth is done.
         slow = [(0, s) for s in range(0, 30)] + [((s - 29) * 7 / 212, s) for s in range(30, 59)]
         times = run(slow)
         self.assertTrue(all(v is None for v in times[:32]))

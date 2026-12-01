@@ -101,13 +101,17 @@
   }
   function rate(name,size){const r=timing()[name];return r&&r.count&&size<=2*(r.largest||0)?r.seconds/r.count:null;}
 
-  // Seconds left from the progress reported (0..1 at seconds elapsed): what is left over the rate of the last five
-  // seconds, once a tenth is done.
+  // Seconds left from the progress reported (0..1 at seconds elapsed): what is left over the rate across the last
+  // half of the time since the work began to move (2%: a phone reads its library, or starts its printers, first),
+  // five seconds at least; said once a tenth is done.
   function eta(){
-    const seen=[];
+    const seen=[];let began=null;
     return (fraction,elapsed)=>{
+      if(began===null&&fraction>=0.02)began=elapsed;
+      if(began===null)return null;
       seen.push([elapsed,fraction]);
-      while(seen.length>2&&seen[1][0]<=elapsed-5)seen.shift();
+      const window=Math.max(5,(elapsed-began)/2);
+      while(seen.length>2&&seen[1][0]<=elapsed-window)seen.shift();
       const [since,from]=seen[0];
       return fraction>=0.1&&fraction>from&&elapsed>since?(1-fraction)*(elapsed-since)/(fraction-from):null;
     };
@@ -260,7 +264,7 @@
       if(answer.state==='generating')live={...answer,seconds:(lefts[answer.stage]||=eta())(answer.fraction,answer.elapsed)};}catch(_){}finally{asking=false;}};
     const tick=()=>{
       const doing=!live?label:live.stage==='writing'?`Writing sheets… ${live.done.toLocaleString()} / ${live.total.toLocaleString()}`
-        :`${live.stage==='assembling'?'Putting your deck together…':label} ${Math.floor(live.fraction*100)}%`;
+        :`${live.stage==='assembling'?'Putting your deck together…':label}${live.fraction>=0.01?` ${Math.floor(live.fraction*100)}%`:''}`;
       activity(`${doing}${live?.seconds==null?'':' · '+timeLeft(live.seconds)}`,{busy:true});ask();
     };
     tick();const ticker=setInterval(tick,1000);
