@@ -9,7 +9,7 @@ gives the same file on Windows and on Android.
 import os
 import re
 
-from deck_output import share_document_art
+from deck_output import find_tag, share_document_art
 
 EMPTY_DECK = '<!DOCTYPE html><html><body><p>No cards.</p></body></html>'
 ASSET_RULE = re.compile(r'\.asset-[a-f0-9]+\{[^}]*\}')
@@ -32,19 +32,21 @@ def merge_documents(documents, progress=None):
     """Join the printable sheets of separately generated decks behind the first one's head and script.
     `progress(index)` hears of each document merged."""
     first = documents[0]
-    head_end = first.lower().find('<body>')
+    head_end = find_tag(first, '<body>')
     if head_end < 0:
         raise RuntimeError('Deck HTML missing <body>')
-    script_start = first.lower().find('<script>')
+    script_start = find_tag(first, '<script>')
     if script_start < 0:
         raise RuntimeError('Deck HTML missing <script>')
     head, tail = first[:head_end + len('<body>')], first[script_start:]
     styles, sheets = set(), []
     for index, document in enumerate(documents):
         styles.update(ASSET_RULE.findall(document))
-        body = re.search(r'<body>(.*?)<script>', document, re.DOTALL | re.IGNORECASE)
-        if body and body.group(1).strip():
-            sheets.append(body.group(1).strip())
+        start = find_tag(document, '<body>')
+        end = find_tag(document, '<script>', start + len('<body>')) if start >= 0 else -1
+        body = document[start + len('<body>'):end].strip() if end >= 0 else ''
+        if body:
+            sheets.append(body)
         if progress is not None:
             progress(index)
     head = head.replace('</head>', '<style>' + '\n'.join(sorted(styles)) + '</style></head>')

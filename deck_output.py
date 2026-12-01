@@ -183,13 +183,28 @@ def search_deck(folder, kind, query):
     return [[sheet, slot] for sheet, slot, text in cached[1] if all(word in text for word in words)] if words else []
 
 
+def find_tag(text, tag, start=0):
+    """Where `tag` (lower case) first is in `text` from `start`, in any case: a plain search, as the engine writes its
+    tags in lower case (a regular expression over a whole deck is seconds of work on a phone)."""
+    at = text.find(tag, start)
+    if at < 0:
+        found = re.compile(re.escape(tag), re.IGNORECASE).search(text, start)
+        at = found.start() if found else -1
+    return at
+
+
 def split_document(text):
-    match = re.search(r'<body>(.*?)(?=<script>|</body>)', text, re.S | re.I)
-    if not match:
+    """(head, [sheet, ...], tail): the deck's body cut before each sheet, up to its script (or the body's end)."""
+    body = find_tag(text, '<body>')
+    if body < 0:
         raise ValueError('Deck is missing printable sheet markup')
-    sheets = [s for s in re.split(r'(?=<div class="page">)', match[1])
-              if s.lstrip().startswith('<div class="page">')]
-    return text[:match.start(1)], sheets, text[match.end(1):]
+    start = body + len('<body>')
+    ends = [at for at in (find_tag(text, '<script>', start), find_tag(text, '</body>', start)) if at >= 0]
+    if not ends:
+        raise ValueError('Deck is missing printable sheet markup')
+    end = min(ends)
+    sheets = [_PAGE + piece for piece in text[start:end].split(_PAGE)[1:]]
+    return text[:start], sheets, text[end:]
 
 
 def write_batches(path, sheets_per_batch=BATCH_SHEETS, platform='desktop', text=None, progress=None):

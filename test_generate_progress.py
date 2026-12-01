@@ -42,6 +42,27 @@ class GenerateProgressTest(unittest.TestCase):
             progress.complete('worker')
             self.assertEqual(progress.status()['fraction'], 1.0)
 
+    def test_a_reading_taken_while_the_file_is_rewritten_is_not_a_step_back(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'part.out.progress')
+            progress.begin({'worker': 1.0})
+            progress.watch('worker', path)
+            progress.file_reporter(path)(30, 40, 'finish')
+            self.assertAlmostEqual(progress.status()['fraction'], 0.875)
+            open(path, 'w').close()                           # the worker has just emptied it to write anew
+            self.assertAlmostEqual(progress.status()['fraction'], 0.875)
+
+    def test_a_categorys_playtest_content_weighs_its_own_size(self):
+        # Sent as a dataset of its own under the category's name: a few cards, not the whole category.
+        official = progress.cost({'datasets': [{'name': 'Bestiary', 'file': ['generators/data/data/bestiary/index.json']}]})
+        self.assertEqual(official, progress.COST['Bestiary'])
+        with tempfile.TemporaryDirectory() as folder:
+            os.makedirs(os.path.join(folder, 'data', 'prerelease'))
+            with open(os.path.join(folder, 'data', 'prerelease', 'bestiary_playtest.json'), 'wb') as target:
+                target.write(b'x' * 200_000)
+            playtest = progress.cost({'datasets': [{'name': 'Bestiary', 'file': ['data/prerelease/bestiary_playtest.json']}]}, folder)
+        self.assertAlmostEqual(playtest, 0.1)
+
     def test_a_second_deck_at_once_is_refused_but_the_same_request_may_replan(self):
         progress.begin({0: 1.0})
         progress.begin({(0, (0, 2)): 0.5, (0, (1, 2)): 0.5})     # Android's runner, same thread

@@ -25,11 +25,15 @@ _run = None          # {'started': seconds, 'weights': {key: weight}, 'done': {k
 
 
 def cost(part, root='.'):
-    """A deck part's weight: its category's measured cost, else its files' size (a second a 2 MB file)."""
+    """A deck part's weight: its category's measured cost, else its files' size (a second a 2 MB file). A category's
+    playtest content (its files all under prerelease/) is weighed by its size, not as the whole category: it is sent
+    as a dataset of its own under the same name, and is a few cards where the category is thousands."""
     dataset = (part.get('datasets') or [{}])[0]
-    if dataset.get('name') in COST:
-        return COST[dataset['name']]
     files = dataset.get('file', [])
+    names = [str(name).replace(chr(92), '/') for name in (files if isinstance(files, list) else [files])]
+    playtest = bool(names) and all('/prerelease/' in f'/{name}' for name in names)
+    if dataset.get('name') in COST and not playtest:
+        return COST[dataset['name']]
     total = 0
     for name in files if isinstance(files, list) else [files]:
         try:
@@ -148,13 +152,19 @@ def status():
     if name != 'cards':
         return {'state': 'generating', 'stage': name, 'fraction': round(counted / units, 4) if units else 1.0,
                 'done': counted, 'total': units, 'elapsed': round(elapsed, 2)}
+    read = {}
     for key, path in files.items():
         try:
             with open(path, encoding='ascii') as source:
                 numbers = source.read().split()
-            done[key] = max(done.get(key, 0.0), _share(int(numbers[0]), int(numbers[1]), numbers[2] if len(numbers) > 2 else 'plan'))
+            read[key] = _share(int(numbers[0]), int(numbers[1]), numbers[2] if len(numbers) > 2 else 'plan')
         except (OSError, ValueError, IndexError):
-            pass
+            pass                       # read as it was being rewritten: the last reading stands
+    with _lock:
+        if _run is not None:
+            for key, share in read.items():
+                _run['done'][key] = max(_run['done'].get(key, 0.0), share)
+            done = dict(_run['done'])
     total = sum(weights.values()) or 1.0
     fraction = sum(weight * done.get(key, 0.0) for key, weight in weights.items()) / total
     return {'state': 'generating', 'stage': 'cards', 'fraction': round(min(1.0, fraction), 4), 'elapsed': round(elapsed, 2)}
