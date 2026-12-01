@@ -45,6 +45,8 @@ from data_paths import resolve_dataset_path
 # ASSET LOADERS
 # ---------------------------------------------------------------------------
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+# Items planned together (card_layout.plan_items): one call to the layout planner where it runs in JavaScript.
+PLAN_BATCH = 256
 CWD = os.getcwd()
 possible_dirs = [os.path.join(SCRIPT_DIR, "icons"), os.path.join(CWD, "icons")]
 ICON_DIR = next((d for d in possible_dirs if os.path.isdir(d)), possible_dirs[0])
@@ -1262,9 +1264,15 @@ def _generate_html(payload, output_html_path, document_only, items_slice):
         k, n = items_slice
         condensed_items = condensed_items[len(condensed_items) * k // n:len(condensed_items) * (k + 1) // n]
     final_condensed_items = []
-    for item in condensed_items:
-        flat_de = join_run_in_headings(flatten_entries(item.get('entries', [])))
-        plan = card_layout.plan_item(item, flat_de, footer_rows(item))
+    # Items are planned a few hundred at a time: where the planner's search runs in JavaScript
+    # (card_layout.PLANNER), each batch is one call.
+    def planned(items, batch=PLAN_BATCH):
+        for first in range(0, len(items), batch):
+            chunk = items[first:first + batch]
+            requests = [(item, join_run_in_headings(flatten_entries(item.get('entries', []))), footer_rows(item)) for item in chunk]
+            yield from zip(chunk, card_layout.plan_items(requests))
+
+    for item, plan in planned(condensed_items):
         for idx, content in enumerate(plan.cards):
             # Each card replaces only top-level fields, and rendering reads the item without changing it:
             # a shallow copy is enough (the card's entries are the plan's, shared with the item already).

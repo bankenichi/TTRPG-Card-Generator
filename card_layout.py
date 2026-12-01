@@ -1007,17 +1007,122 @@ def _block(entry, shared):
     return block
 
 
-def plan_item(item, entries, footer_rows, readable=None):
-    """Choose the layout for one item and split its entries into cards."""
+# --- The search in JavaScript (layout_planner.js) ----------------------------
+# The search for an item's layout, size and card ends (_choose, best_font, _split_points) runs in
+# layout_planner.js where a JavaScript engine is at hand: it is most of the time a deck takes to make, and
+# JavaScript runs it many times faster than Python. Python prepares the item and builds its cards, as before.
+def _js_number(value):
+    """A size as JavaScript writes the number (10.0 -> '10'), to key per-size values for the planner."""
+    text = repr(float(value))
+    return text[:-2] if text.endswith('.0') else text
+
+
+def planner_env():
+    """What layout_planner.js needs to work every number out as this module does."""
+    rounded = {}
+    for size in font_sizes(EMERGENCY_FONT):
+        ratio = shrink_ratio(size)
+        rounded[_js_number(size)] = [line_height(size), round(0.95 + ratio * 0.15, 2), round(ratio * 4, 1), round(ratio * 2, 1),
+                                     round(3 + ratio * 7, 1), round(0.5 + ratio * 5.5, 1)]
+    return {'regular': font_metrics.REGULAR, 'bold': font_metrics.BOLD, 'italic': font_metrics.ITALIC, 'units': _UNITS,
+            'space': _SPACE, 'fallback': _FALLBACK, 'bullet': font_metrics.REGULAR['•'], 'sizes': font_sizes(READABLE_FONT),
+            'cardWidth': CARD_WIDTH, 'cardHeight': CARD_HEIGHT, 'padding': {k: list(v) for k, v in PADDING.items()},
+            'border': BORDER, 'columnGap': COLUMN_GAP, 'lineNormal': _LINE_NORMAL, 'smallPrint': SMALL_PRINT,
+            'safety': SAFETY, 'cellPadding': _CELL_PADDING, 'tableFont': _TABLE_FONT, 'portraitFont': PORTRAIT_FONT,
+            'wholeBlockReach': WHOLE_BLOCK_REACH, 'rounded': rounded}
+
+
+def _words_input(words):
+    return [list(word) for word in words]
+
+
+def _block_input(block):
+    if block.kind == 'text':
+        return {'k': 't', 'words': [_words_input(words) for words in block._words], 'indent': block.indent,
+                'bullet': bool(block.bullet), 'top': block.top, 'bottom': block.bottom, 'heading': bool(block.heading),
+                'splittable': bool(block.splittable)}
+    cell = lambda c: [_words_input(_measured_words(c[0][0], bool(c[0][1]), False)), bool(c[1])]
+    return {'k': 'b', 'caption': _words_input(_measured_words(block.caption, True, False)) if block.caption else None,
+            'header': [cell(c) for c in block.header] if block.header else None,
+            'rows': [[cell(c) for c in row] for row in block.rows], 'columns': block.columns, 'share': block.share,
+            'rigid': [bool(r) for r in block.rigid], 'rule': block.rule, 'compact': bool(block.compact)}
+
+
+def plan_input(content, frame, rules):
+    """One item as layout_planner.js takes it: its blocks with their words measured, its frame and rules."""
+    words = lambda text, upper=False: _words_input(_measured_words(text, True, upper))
+    forced, has_table, wide_option = rules
+    return {'blocks': [_block_input(block) for block in content.blocks],
+            'frame': {'title': [words(frame.title[False], True), words(frame.title[True], True)], 'badge': words(frame.badge, True),
+                      'meta': [words(text) for text in frame.meta],
+                      'footer': [[[words(text) for text in spans], enlarged, margin] for spans, enlarged, margin in frame.footer]},
+            'rules': [list(forced) if forced is not None else None, bool(has_table), bool(wide_option)]}
+
+
+# Set where a JavaScript engine is at hand (the Android app): called with a JSON list of plan_input()s, it
+# returns the JSON list of layout_planner.js's answers. None: the search runs here, in Python.
+PLANNER = None
+# Items are handed to PLANNER in batches of about this much JSON (an engine in another process takes it in one message).
+PLANNER_BATCH = 400_000
+
+
+def plan_items(requests, readable=None):
+    """plan_item for each (item, entries, footer_rows): the same plans. With PLANNER, the search runs there,
+    many items at a time."""
+    if PLANNER is None or readable is not None or WIDTH_MODEL != 'widest':
+        return [plan_item(item, entries, footer_rows, readable) for item, entries, footer_rows in requests]
+    import json
+    prepared = [_prepare(item, entries, footer_rows, None) for item, entries, footer_rows in requests]
+    answers, batch, size = [], [], 0
+
+    def send():
+        nonlocal batch, size
+        if batch:
+            answers.extend(json.loads(PLANNER('[' + ','.join(batch) + ']')))
+        batch, size = [], 0
+
+    try:
+        for step in prepared:
+            text = json.dumps(plan_input(step[3], step[4], step[5]), separators=(',', ':'))
+            if size + len(text) > PLANNER_BATCH:
+                send()
+            batch.append(text); size += len(text)
+        send()
+        if len(answers) != len(prepared):
+            raise RuntimeError('The layout planner answered for a different number of items')
+    except Exception:
+        # The engine failed (it runs in another process the system may end): these items are searched here.
+        return [_finish(*step, _choose(step[3], step[4], step[5], step[2]), None) for step in prepared]
+    plans = []
+    for (item, entries, sizes, content, frame, rules, shared), answer in zip(prepared, answers):
+        choice = None if answer is None else (answer['fits'], answer['cards'], answer['layout'], answer['columns'])
+        found = (float(answer['font']), answer['points']) if answer is not None and answer['cards'] > 1 else None
+        plans.append(_finish(item, entries, sizes, content, frame, rules, shared, choice, found))
+    return plans
+
+
+def _prepare(item, entries, footer_rows, readable):
     sizes = font_sizes(READABLE_FONT if readable is None else readable)
-    floor = sizes[-1]
     shared = {}
     content = Content([_block(entry, shared) for entry in entries])
     frame = frame_for(item, footer_rows)
     rules = _layout_rules(item, entries, content)
-    choice = _choose(content, frame, rules, sizes)
+    return item, entries, sizes, content, frame, rules, shared
+
+
+def plan_item(item, entries, footer_rows, readable=None):
+    """Choose the layout for one item and split its entries into cards."""
+    item, entries, sizes, content, frame, rules, shared = _prepare(item, entries, footer_rows, readable)
+    return _finish(item, entries, sizes, content, frame, rules, shared, _choose(content, frame, rules, sizes), None)
+
+
+def _finish(item, entries, sizes, content, frame, rules, shared, choice, found):
+    """The plan from the search's answer: `choice` as _choose gives it, `found` the font and card ends
+    layout_planner.js found for an item of several cards (None: found here)."""
+    floor = sizes[-1]
     if choice is None:
         content, fits, cards, layout, columns = _fit_tables(entries, frame, rules[0], sizes, shared)
+        found = None
     else:
         fits, cards, layout, columns = choice
     if cards == 1:
@@ -1025,10 +1130,14 @@ def plan_item(item, entries, footer_rows, readable=None):
     else:
         # Unbreakable content taller than a card leaves no fitting size; the fit
         # script then shrinks that card below the readable size instead of clipping.
-        font = best_font(content, frame, layout, columns, cards, sizes) or floor
         width = column_width(layout, columns)
-        atoms, _ = content.atoms(width, font)
-        points = _split_points(atoms, frame.usable(layout, font, True), columns, cards)
+        if found is None:
+            font = best_font(content, frame, layout, columns, cards, sizes) or floor
+            atoms, _ = content.atoms(width, font)
+            points = _split_points(atoms, frame.usable(layout, font, True), columns, cards)
+        else:
+            font, points = found
+            atoms, _ = content.atoms(width, font)
         parts = divide(content.blocks, atoms, points, width, font)
         if fits and not all(fits_cards(Content([_block(entry, shared) for entry in part]), frame, layout, columns,
                                        floor, 1, True) for part in parts):
