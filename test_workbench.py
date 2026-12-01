@@ -158,14 +158,17 @@ class WorkbenchTest(unittest.TestCase):
         # steady; with none, the pace from the first report.
         self.open()
         steps = [(0, 4), (40 / 212, 32), (144 / 212, 46), (160 / 212, 50), (196 / 212, 54)]
-        known = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(59); return steps.map(([f, s]) => e(f, s)); }", steps)
+        known = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(59, true); return steps.map(([f, s]) => e(f, s)); }", steps)
         # The prediction counted down, handing over to the measured pace as pages are done (in reality 54, 26, 12, 8, 4 s).
         self.assertEqual([round(v) for v in known], [55, 27, 10, 8, 2])
         # Galaxy S26 Ultra, full library (1,840 pages, 23 s) predicted from an SRD run (26.8 s): the prediction alone
         # stayed 4 s high to the end (startup counts for more on 214 sheets); with the pace it ends near the truth.
         s26 = [(0, 3), (240 / 1840, 6), (512 / 1840, 9), (768 / 1840, 12), (1008 / 1840, 16), (1376 / 1840, 19), (1808 / 1840, 23)]
-        full = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(26.8); return steps.map(([f, s]) => e(f, s)); }", s26)
+        full = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(26.8, true); return steps.map(([f, s]) => e(f, s)); }", s26)
         self.assertEqual([round(v) for v in full], [24, 21, 17, 14, 11, 6, 0])
+        # Generation follows its prediction only (its progress runs ahead of the time it takes).
+        steady = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(26.8); return steps.map(([f, s]) => e(f, s)); }", s26)
+        self.assertEqual([round(v, 1) for v in steady], [23.8, 20.8, 17.8, 14.8, 10.8, 7.8, 3.8])
         first = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(null); return steps.map(([f, s]) => e(f, s)); }", steps)
         self.assertEqual(first[:2], [None, None])                                    # no pace until a second report
         self.assertEqual([round(v) for v in first[2:]], [9, 8, 2])                    # in reality 12, 8 and 4 s were left

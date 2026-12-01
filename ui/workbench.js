@@ -103,16 +103,17 @@
   }
   // Seconds left: the prediction, counted down steadily; or, with nothing to go by, the pace of the progress reported
   // (from the first report: it comes late, loading and starting the printers, and the rest goes faster).
-  // Time left: the prediction (this device's seconds per entry or sheet times this deck's count), counted down, handing
-  // over to the pace measured since the first report as the work gets done (half each halfway, all pace at the end),
-  // so it starts from what is known and ends on what is seen, without jumps. With no prediction, the pace alone.
-  function estimator(predicted) {
+  // Time left: the prediction (this device's seconds per entry or sheet times this deck's count), counted down. With
+  // `follow` (export, whose pages come at an even pace) it hands over to the pace measured since the first report as
+  // the work gets done (half each halfway, all pace at the end), without jumps. Generation keeps the prediction: its
+  // progress runs ahead (planning is reported; assembling and writing the sheets come after). With no prediction, the pace.
+  function estimator(predicted, follow = false) {
     let first = null;
     return (fraction, elapsed) => {
       if (fraction > 0 && first === null) first = {fraction, elapsed};
       const pace = first && fraction > first.fraction && fraction >= 0.1 ? (1 - fraction) * (elapsed - first.elapsed) / (fraction - first.fraction) : null;
       if (!predicted) return pace;
-      return pace === null ? predicted - elapsed : (1 - fraction) * (predicted - elapsed) + fraction * pace;
+      return pace === null || !follow ? predicted - elapsed : (1 - fraction) * (predicted - elapsed) + fraction * pace;
     };
   }
   function timeLeft(seconds) {
@@ -303,7 +304,7 @@
         $('export-progress-label').textContent=total?`${complete} / ${total} pages`:'';
         if(total){$('export-progress').max=total;$('export-progress').value=complete;}
         $('export-heading').textContent=result.phase==='assembling'?'Finishing your PDF':'Creating your PDF';
-        if(total&&!estimate)estimate=estimator(perSheet?total*perSheet:null);
+        if(total&&!estimate)estimate=estimator(perSheet?total*perSheet:null,true);
         const elapsed=(performance.now()-started)/1000,left=estimate?estimate(complete/total,elapsed):null;
         activity(result.phase==='assembling'?'Finishing your PDF…':total?`Exporting PDF… ${complete} / ${total}${left===null?'':' · '+timeLeft(left)}`:'Preparing your PDF…',{busy:true});
       } while(result.state!=='complete');
