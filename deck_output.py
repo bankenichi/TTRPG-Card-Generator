@@ -88,8 +88,9 @@ def share_art(sheet):
     return ''.join(out)
 
 
-def share_document_art(document):
+def share_document_art(document, progress=None):
     """A whole deck with share_art applied to every sheet and ART_SCRIPT in its script, every other byte kept.
+    `progress(pages)` hears of the sheets done, 20 at a time.
 
     Done to each category as it is made (deck_build), so a deck never holds every card's own copy of the
     artwork: a full library is some 400 MB of HTML that way, more than a phone's export can keep in memory."""
@@ -102,13 +103,18 @@ def share_document_art(document):
         end = document.find('</body>', start)
     if end < 0:
         return document
-    body, out, position = document[start:end], [], 0
+    body, out, position, done = document[start:end], [], 0, 0
     while (page := body.find(_PAGE, position)) >= 0:
         following = body.find(_PAGE, page + len(_PAGE))
         stop = following if following >= 0 else len(body)
         out.append(body[position:page]); out.append(share_art(body[page:stop]))
         position = stop
+        done += 1
+        if progress is not None and done % 20 == 0:
+            progress(20)
     out.append(body[position:])
+    if progress is not None and done % 20:
+        progress(done % 20)
     return document[:start] + ''.join(out) + with_art_script(document[end:])
 
 
@@ -177,22 +183,37 @@ def search_deck(folder, kind, query):
     return [[sheet, slot] for sheet, slot, text in cached[1] if all(word in text for word in words)] if words else []
 
 
+def find_tag(text, tag, start=0):
+    """Where `tag` (lower case) first is in `text` from `start`, in any case: a plain search, as the engine writes its
+    tags in lower case (a regular expression over a whole deck is seconds of work on a phone)."""
+    at = text.find(tag, start)
+    if at < 0:
+        found = re.compile(re.escape(tag), re.IGNORECASE).search(text, start)
+        at = found.start() if found else -1
+    return at
+
+
 def split_document(text):
-    match = re.search(r'<body>(.*?)(?=<script>|</body>)', text, re.S | re.I)
-    if not match:
+    """(head, [sheet, ...], tail): the deck's body cut before each sheet, up to its script (or the body's end)."""
+    body = find_tag(text, '<body>')
+    if body < 0:
         raise ValueError('Deck is missing printable sheet markup')
-    sheets = [s for s in re.split(r'(?=<div class="page">)', match[1])
-              if s.lstrip().startswith('<div class="page">')]
-    return text[:match.start(1)], sheets, text[match.end(1):]
+    start = body + len('<body>')
+    ends = [at for at in (find_tag(text, '<script>', start), find_tag(text, '</body>', start)) if at >= 0]
+    if not ends:
+        raise ValueError('Deck is missing printable sheet markup')
+    end = min(ends)
+    sheets = [_PAGE + piece for piece in text[start:end].split(_PAGE)[1:]]
+    return text[:start], sheets, text[end:]
 
 
-def write_batches(path, sheets_per_batch=BATCH_SHEETS, platform='desktop', text=None):
+def write_batches(path, sheets_per_batch=BATCH_SHEETS, platform='desktop', text=None, progress=None):
     """Package immutable rendered sheets behind a bounded continuous viewer.
 
     Keep the old call signature for controllers. The manifest, rather than the
     viewer document, supplies source sheets to PDF export. `text` is the deck
     when the caller has it in memory (deck_build.generate_deck(keep_document=True));
-    otherwise it is read from `path`.
+    otherwise it is read from `path`. `progress(done, total)` hears of each sheet written (the countdown).
     """
     from workbench_ui import render_viewer
     path = Path(path)
@@ -205,9 +226,13 @@ def write_batches(path, sheets_per_batch=BATCH_SHEETS, platform='desktop', text=
     share = (lambda sheet: sheet) if ART_SCRIPT in tail else share_art
     tail = with_art_script(tail)
     paths = [path.with_name(f'{path.stem}_sheet_{i+1:04d}.html') for i in range(len(sheets))]
-    for output, sheet in zip(paths, sheets):
+    if progress is not None:
+        progress(0, len(sheets))
+    for number, (output, sheet) in enumerate(zip(paths, sheets), 1):
         with output.open('w', encoding='utf-8', newline='') as target:
             target.write(head + share(sheet) + tail)
+        if progress is not None and (number % 20 == 0 or number == len(sheets)):
+            progress(number, len(sheets))
     manifest = {'files': [p.name for p in paths], 'sheet_count': len(sheets),
                 'kind': 'Backs' if path.stem.endswith('Backs') else 'Cards', 'platform': platform}
     # The viewer finds cards by their text through the app's server (search_deck).
