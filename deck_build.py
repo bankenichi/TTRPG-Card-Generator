@@ -76,7 +76,12 @@ def join_slices(outcomes):
     if not cards:
         return {'card_count': 0}, None
     first = outcomes[0][0]
-    result = {'card_count': len(cards), 'item_count': first.get('item_count', 0), 'type_counts': first.get('type_counts', {})}
+    groups = {}
+    for result, _ in outcomes:
+        for key, value in (result.get('group_counts') or {}).items():
+            groups[key] = groups.get(key, 0) + int(value)
+    result = {'card_count': len(cards), 'item_count': first.get('item_count', 0), 'type_counts': first.get('type_counts', {}),
+              'group_counts': groups}
     return result, share_document_art(assemble_document(cards))
 
 
@@ -87,7 +92,8 @@ def generate_deck(payload, output_html_path, generate_html, work_dir, labels=Non
     labels (source_labels.load_source_labels); None reads them from the default data folder.
     With `keep_document` nothing is written: the deck comes back as result['document'] (the
     controllers hand it straight to deck_output.write_batches). Each category is generated,
-    labelled, made inert and merged in memory; no part goes through storage. un_parts, given,
+    labelled, made inert and merged in memory; no part goes through storage. 
+un_parts, given,
     generates the categories instead ([(counts, document or None), ...] in order, as generate_part).
     """
     from safe_html import sanitize_deck
@@ -106,17 +112,38 @@ def generate_deck(payload, output_html_path, generate_html, work_dir, labels=Non
             write_text(output_html_path, document)
         return result
 
+    import generate_progress as progress
     datasets = payload.get('datasets', []) or []
-    if len(datasets) <= 1:
-        result = generate_html(payload, output_html_path=output_html_path, document_only=True)
-        if not result.get('card_count', 0) or 'document' not in result:
-            return result
-        return done(result, finished(result.pop('document')))
     parts = [{'datasets': [dataset], 'customAssets': payload.get('customAssets', {}),
               'selectedAssets': payload.get('selectedAssets', {})} for dataset in datasets]
-    # Every category is generated on its own, so they can be generated anywhere (run_parts: in other
-    # processes, Android) and still merge into the same deck, in the requested order.
-    outcomes = run_parts(parts) if run_parts else [generate_part(part, generate_html, labels) for part in parts]
+    # How far it has got is reported for the workbench's countdown (generate_progress); a deck asked
+    # for while another is being generated is refused there.
+    names = [str(dataset.get('name') or 'Cards') for dataset in datasets]
+    progress.begin({index: progress.cost(part, work_dir) for index, part in enumerate(parts)} or {0: 1.0})
+    try:
+        if len(datasets) <= 1:
+            with progress.task(0):
+                result = generate_html(payload, output_html_path=output_html_path, document_only=True)
+            if not result.get('card_count', 0) or 'document' not in result:
+                return result
+            document = finished(result.pop('document'))
+            result['categories'] = categories([(result, document)], names)
+            return done(result, document)
+        # Every category is generated on its own, so they can be generated anywhere (run_parts: in other
+        # processes, Android, which reports its own tasks) and still merge into the same deck, in order.
+        if run_parts:
+            outcomes = run_parts(parts)
+        else:
+            outcomes = []
+            for index, part in enumerate(parts):
+                with progress.task(index):
+                    outcomes.append(generate_part(part, generate_html, labels))
+        return _merged(outcomes, done, names)
+    finally:
+        progress.end()
+
+
+def _merged(outcomes, done, names):
     documents, cards, items, type_counts = [], 0, 0, {}
     for result, document in outcomes:
         cards += int(result.get('card_count', 0) or 0)
@@ -127,4 +154,39 @@ def generate_deck(payload, output_html_path, generate_html, work_dir, labels=Non
             documents.append(document)
     if cards <= 0 or not documents:
         return done({'card_count': 0, 'item_count': 0, 'type_counts': {}}, EMPTY_DECK)
-    return done({'card_count': cards, 'item_count': items, 'type_counts': type_counts}, merge_documents(documents))
+    return done({'card_count': cards, 'item_count': items, 'type_counts': type_counts,
+                 'categories': categories(outcomes, names)}, merge_documents(documents))
+
+
+# The order a deck's summary lists rarities in (any other group of an item is listed after them).
+RARITIES = ('Mundane', 'Common', 'Uncommon', 'Rare', 'Very Rare', 'Legendary', 'Artifact', 'Varies', 'Unknown (Magic)', 'Unknown')
+
+
+def ordered_groups(groups):
+    """[[name, cards], ...]: rarities and spell levels in their own order, anything else most cards first."""
+    def rank(pair):
+        name, count = pair
+        if name in RARITIES:
+            return 0, RARITIES.index(name), ''
+        if name == 'Cantrip':
+            return 1, 0, ''
+        level = re.fullmatch(r'Level (\d+)', name)
+        if level:
+            return 1, int(level[1]), ''
+        return 2, -count, name
+    return [[name, count] for name, count in sorted(groups.items(), key=rank)]
+
+
+def categories(outcomes, names):
+    """What the workbench lists of a deck: each category with cards, its first sheet, its sheets and its groups.
+    Every category starts a sheet of its own, so its sheets are the pages of its own document."""
+    listed, sheet = [], 1
+    for name, (result, document) in zip(names, outcomes):
+        cards = int(result.get('card_count', 0) or 0)
+        if document is None or cards <= 0:
+            continue
+        sheets = document.count('<div class="page">')
+        listed.append({'name': name, 'cards': cards, 'entries': int(result.get('item_count', 0) or 0),
+                       'first_sheet': sheet, 'sheets': sheets, 'groups': ordered_groups(result.get('group_counts') or {})})
+        sheet += sheets
+    return listed

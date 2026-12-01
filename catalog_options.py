@@ -161,6 +161,8 @@ def fit_catalog(catalog, cache_path=None, resolve=resolve_dataset_path):
         if not count:
             del catalog[name]
             continue
+        # How many entries the category has (the workbench's countdown scales this device's time per entry by it).
+        entry['count'] = count
         for key in keys:
             values = _ordered(found.get(key, {}), filters.get(key))
             if values:

@@ -1,7 +1,9 @@
 """Bounded HTML previews; sheet order and card positions are never repacked."""
+import html
 import json
 from pathlib import Path
 import re
+import threading
 
 BATCH_SHEETS = 20
 
@@ -120,6 +122,61 @@ def with_art_script(tail):
     return '<script>' + ART_SCRIPT + '</script>' + tail
 
 
+_TITLE = '<h1 class="title"'
+_SLOT = '<div class="card-slot">'
+_ART = re.compile(r'<(svg|template|style|script)\b.*?</\1>', re.S | re.I)
+_TAG = re.compile(r'<[^>]*>')
+_SEARCH_CACHE = {}
+_SEARCH_LOCK = threading.Lock()
+
+
+def sheet_cards(sheet):
+    """Each card of a sheet, in order, as (title, everything it says): what the viewer's search looks through."""
+    cards, slots = [], sheet.split(_SLOT)[1:]
+    for slot in slots:
+        start = slot.find(_TITLE)
+        title = ''
+        if start >= 0:
+            opening = slot.find('<span>', start)
+            close = slot.find('</span>', opening)
+            if opening >= 0 and close >= 0:
+                title = ' '.join(html.unescape(_TAG.sub('', slot[opening + 6:close])).split())
+        text = ' '.join(html.unescape(_TAG.sub(' ', _ART.sub(' ', slot))).split())
+        cards.append((title, text))
+    return cards
+
+
+def search_deck(folder, kind, query):
+    """[[sheet, slot], ...] (from 0) of the cards whose title or text holds every word of `query`, in deck order.
+
+    Like a PDF viewer's search: nothing is prepared while the deck is made. The first search reads the deck's sheet
+    files and keeps each card's text (a full library's is some 12 MB) until the deck changes."""
+    words = query.lower().split()
+    manifest_path = Path(folder, f'Custom_Deck_{"Backs" if kind == "Backs" else "Cards"}.manifest.json')
+    if not manifest_path.is_file():
+        return []
+    # An empty query only gets the text ready (the viewer asks for it when its search box is first used).
+    with _SEARCH_LOCK:
+        stamp = manifest_path.stat().st_mtime_ns
+        cached = _SEARCH_CACHE.get(manifest_path)
+        if cached is None or cached[0] != stamp:
+            _SEARCH_CACHE.clear()
+            rows = []
+            for s, name in enumerate(json.loads(manifest_path.read_text(encoding='utf-8')).get('files', [])):
+                sheet = Path(folder, Path(name).name)
+                if not sheet.is_file():
+                    continue
+                # One sheet per file: its cards are all between <body> and the script (plain finds; a regex is
+                # four times the whole search on a full library).
+                page = sheet.read_text(encoding='utf-8')
+                body = page.find('<body>')
+                end = page.find('<script>', body)
+                rows += [(s, k, (title + ' | ' + text).lower())
+                         for k, (title, text) in enumerate(sheet_cards(page[body:end if end >= 0 else len(page)]))]
+            cached = _SEARCH_CACHE[manifest_path] = (stamp, rows)
+    return [[sheet, slot] for sheet, slot, text in cached[1] if all(word in text for word in words)] if words else []
+
+
 def split_document(text):
     match = re.search(r'<body>(.*?)(?=<script>|</body>)', text, re.S | re.I)
     if not match:
@@ -153,6 +210,8 @@ def write_batches(path, sheets_per_batch=BATCH_SHEETS, platform='desktop', text=
             target.write(head + share(sheet) + tail)
     manifest = {'files': [p.name for p in paths], 'sheet_count': len(sheets),
                 'kind': 'Backs' if path.stem.endswith('Backs') else 'Cards', 'platform': platform}
+    # The viewer finds cards by their text through the app's server (search_deck).
+    manifest['search'] = manifest['kind'] == 'Cards'
     path.with_suffix('.manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
     path.write_text(render_viewer(manifest), encoding='utf-8')
     return manifest

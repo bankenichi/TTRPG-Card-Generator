@@ -379,7 +379,7 @@
             out.unsupported.push('sheet holds ' + (other.className || other.tagName.toLowerCase()));
         const origin = page.getBoundingClientRect();
         const ops = ['.23999999 0 0 -.23999999 0 792 cm', 'q', '3.125 0 0 3.125 0 0 cm', '1 1 1 RG 1 1 1 rg', '0 0 816 1056 re', 'f', 'Q'];
-        for (const card of page.querySelectorAll('.card')) {
+        for (const card of page.querySelectorAll('.card:not(.stripe-copy)')) {
             const cs = getComputedStyle(card), landscape = card.classList.contains('landscape');
             const visual = card.getBoundingClientRect();
             const cx = (visual.left + visual.right) / 2 - origin.left, cy = (visual.top + visual.bottom) / 2 - origin.top;
@@ -392,6 +392,20 @@
             const M = landscape ? [0, -D, D, 0, D * (cx + y - cy), D * (cy + cx - x)] : [D, 0, 0, D, 0, 0];
             const cm = M.map(num).join(' ') + ' cm';
             const dev = (X, Y) => [M[0] * (X - ox) + M[2] * (Y - oy) + M[4], M[1] * (X - ox) + M[3] * (Y - oy) + M[5]];
+            // A card split between rarities (--stripe-colours: a merged family) is drawn once per rarity, each time from a copy
+            // of the card in that rarity's colour (the deck's script made them, .stripe-copy, stacked on it) and clipped to that
+            // colour's diagonal band: a band is where x/w + y/h falls in its share of 0..2, first at the top left, so the middle
+            // band runs from corner to corner. Everything in the rarity's colour follows the bands; its text is written once.
+            const stripes = cs.getPropertyValue('--stripe-colours').split('|').map(c => c.trim()).filter(Boolean);
+            const copies = [...card.parentElement.querySelectorAll(':scope > .card.stripe-copy')];
+            const layers = stripes.length > 1 && copies.length === stripes.length - 1 ? [card, ...copies] : [card];
+            const bandClip = (i, map) => {
+                // A layer's band, reaching 1 px back over the band before it (as on screen: no seam, nothing painted twice).
+                const n = layers.length, x0 = map ? x : x - ox, y0 = map ? y : y - oy, s = i === 0 ? 0 : 1;
+                const a = i === 0 ? -1 : 2 * i / n, z = i === n - 1 ? 3 : 2 * (i + 1) / n;
+                return emit([['m', x0 + a * w - s, y0], ['l', x0 + z * w, y0], ['l', x0 + (z - 1) * w, y0 + h], ['l', x0 + (a - 1) * w - s, y0 + h], ['h']], map) + '\nW n';
+            };
+            const drawBody = (card, cs) => {
             const b = parseFloat(cs.borderTopWidth), r = parseFloat(cs.borderTopLeftRadius);
             const [fill] = color(cs.backgroundColor), [stroke] = color(cs.borderTopColor);
             // The card's outline, filled and stroked: one shared drawing for each place and colouring a card has.
@@ -484,11 +498,26 @@
                 const snap = (v) => Math.floor(v + 0.5), left = snap(ax), top = snap(ay);
                 ops.push(drawArt(svg, [left - ox, top - oy, aw, ah], color(s.color)[0], M, [left - ox, top - oy, snap(ax + aw) - left, snap(ay + ah) - top]));
             }
+            };
+            // The card whole; each copy from 1 px before its band to the far corner, over it (its background hides all beneath,
+            // so nothing shows twice and no band edge is left without a layer under it), as on screen.
+            const onward = (i) => { const a = 2 * i / layers.length;
+                return emit([['m', x + a * w - 1, y], ['l', x + 3 * w, y], ['l', x + 2 * w, y + h], ['l', x + (a - 1) * w - 1, y + h], ['h']], dev) + '\nW n'; };
+            for (let li = 0; li < layers.length; li++) {
+                if (li) ops.push('q', onward(li));
+                drawBody(layers[li], li ? getComputedStyle(layers[li]) : cs);
+                if (li) ops.push('Q');
+            }
+            // Each text node's colour in every layer (the same node, in order, in each copy).
+            const textNodes = (root) => { const list = [], walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); for (let n = walker.nextNode(); n; n = walker.nextNode()) if (!n.parentElement.closest('svg')) list.push(n); return list; };
+            const layerNodes = layers.map(textNodes);
+            let nodeIndex = -1;
             const text = ['q', cm];
             const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
             for (let node = walker.nextNode(); node; node = walker.nextNode()) {
                 const parent = node.parentElement;
                 if (parent.closest('svg')) continue;
+                nodeIndex++;
                 range.selectNodeContents(node);
                 const rects = [...range.getClientRects()].filter(q => q.width > 0 && q.height > 0).map(local);
                 if (!rects.length) continue;
@@ -520,8 +549,7 @@
                     while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (off(mid)) hi = mid; else lo = mid; }
                     starts.push(hi);
                 }
-                const [rgb] = color(s.color);
-                text.push(rgb + ' RG ' + rgb + ' rg');
+                const runs = [];
                 for (let line = 0; line < rects.length; line++) {
                     let a = starts[line]; const end = line + 1 < rects.length ? starts[line + 1] : data.length;
                     // A run starts where its line fragment does: at a space the line keeps, or at the first letter.
@@ -531,8 +559,18 @@
                     if (line + 1 < rects.length) piece = piece.replace(/ $/, '');
                     if (s.textTransform === 'uppercase') piece = piece.toUpperCase();
                     const baseline = Math.floor(rects[line][1] + Math.round(size * 2189 / 2048) + 0.5);
-                    writeRun(text, file, size, rects[line][0] - ox, baseline - oy, piece);
+                    writeRun(runs, file, size, rects[line][0] - ox, baseline - oy, piece);
                 }
+                // A striped card's title: its letters once, as a clip (text render mode 7: the text stays in the PDF once,
+                // searchable), each band's colour filled through them. One text object, so the clip is all of the letters.
+                const colours = layers.length > 1 ? layerNodes.map(list => color(getComputedStyle((list[nodeIndex] || node).parentElement).color)[0]) : [color(s.color)[0]];
+                if (colours.some(c => c !== colours[0])) {
+                    // Coloured differently in different bands: the letters once, as a clip (text render mode 7: the text is in
+                    // the PDF once, searchable), each band's colour filled through them. One text object, so the clip is all of them.
+                    text.push('q', 'BT', '7 Tr', ...runs.filter(op => op !== 'BT' && op !== 'ET'), 'ET');
+                    colours.forEach((rgb, i) => text.push('q', bandClip(i), rgb + ' rg', `${num(x - ox)} ${num(y - oy)} ${num(w)} ${num(h)} re`, 'f', 'Q'));
+                    text.push('Q');
+                } else text.push(colours[0] + ' RG ' + colours[0] + ' rg', ...runs);
             }
             ops.push(...text, 'Q');
         }

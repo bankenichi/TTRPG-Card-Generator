@@ -130,6 +130,37 @@ class WorkbenchTest(unittest.TestCase):
         self.page.get_by_role('checkbox', name='Include Skills in deck', exact=True).check()
         self.assertTrue(self.page.locator('#deck-actions').is_visible())
 
+    def test_countdowns_read_plainly_and_scale_to_the_deck(self):
+        self.catalog['Items']['count'] = 300; self.catalog['Skills']['count'] = 20
+        self.html = render_workbench(json.dumps(self.catalog), json.dumps({
+            'backgrounds': ['parchment-background.svg'], 'watermarks': ['watermark-emblem.svg'], 'cardBacks': ['card-back.svg']}))
+        self.open()
+        left = lambda seconds: self.page.evaluate(f'WorkbenchTools.timeLeft({seconds})')
+        self.assertEqual([left(0.5), left(12.2), left(47), left(95), left(120)],
+                         ['almost done', 'about 13 s left', 'about 45 s left', 'about 1 min 35 s left', 'about 2 min left'])
+        # Entries a deck asks for: the catalog's counts, a filter keeping its share of the values.
+        entries = lambda datasets: self.page.evaluate('(d) => WorkbenchTools.expectedEntries({datasets: d})', datasets)
+        self.assertEqual(entries([{'name': 'Items', 'filters': {}}, {'name': 'Skills', 'filters': {}}]), 320)
+        self.assertEqual(entries([{'name': 'Skills', 'filters': {'ability': ['str']}}]), 10)
+        # A rate learned on a small deck predicts a big one at its own size, and each run updates the average.
+        self.page.evaluate("WorkbenchTools.learn('secondsPerEntry', 0.01)")
+        self.page.reload()
+        self.assertAlmostEqual(self.page.evaluate("WorkbenchTools.timing().secondsPerEntry * 14000"), 140)
+        self.page.evaluate("WorkbenchTools.learn('secondsPerEntry', 0.02)")
+        self.assertAlmostEqual(self.page.evaluate("WorkbenchTools.timing().secondsPerEntry"), 0.015)
+
+    def test_estimates_follow_a_real_phone_export(self):
+        # Galaxy A14, SRD export (212 pages, 58 s): the first 40 pages arrive at 32 s (starting the printers), the rest
+        # fast. Pace counted from the start said "2 min" at 32 s. With this device's seconds per sheet the countdown is
+        # steady; with none, the pace from the first report.
+        self.open()
+        steps = [(0, 4), (40 / 212, 32), (144 / 212, 46), (160 / 212, 50), (196 / 212, 54)]
+        known = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(59); return steps.map(([f, s]) => e(f, s)); }", steps)
+        self.assertEqual([round(v) for v in known], [55, 27, 13, 9, 5])            # the prediction, counted down steadily
+        first = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(null); return steps.map(([f, s]) => e(f, s)); }", steps)
+        self.assertEqual(first[:2], [None, None])                                    # no pace until a second report
+        self.assertEqual([round(v) for v in first[2:]], [9, 8, 2])                    # in reality 12, 8 and 4 s were left
+
     def test_restore_reset_and_custom_artwork_payloads(self):
         self.open()
         self.page.get_by_role('checkbox', name='Include Skills in deck', exact=True).check()
