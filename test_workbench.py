@@ -145,12 +145,17 @@ class WorkbenchTest(unittest.TestCase):
         entries = lambda datasets: self.page.evaluate('(d) => WorkbenchTools.expectedEntries({datasets: d})', datasets)
         self.assertEqual(entries([{'name': 'Items', 'filters': {}}, {'name': 'Skills', 'filters': {}}]), 320)
         self.assertEqual(entries([{'name': 'Skills', 'filters': {'ability': ['str']}}]), 10)
-        # A rate learned on a small deck predicts a big one at its own size, and each run updates the average.
-        self.page.evaluate("WorkbenchTools.learn('secondsPerEntry', 0.01)")
+        # A rate learned on a small deck predicts a big one at its own size; each run adds to it by its size (a full
+        # library outweighs a small deck), up to a cap so the device's present pace counts most.
+        self.page.evaluate("WorkbenchTools.learn('secondsPerEntry', 10, 1000)")
         self.page.reload()
         self.assertAlmostEqual(self.page.evaluate("WorkbenchTools.timing().secondsPerEntry * 14000"), 140)
-        self.page.evaluate("WorkbenchTools.learn('secondsPerEntry', 0.02)")
-        self.assertAlmostEqual(self.page.evaluate("WorkbenchTools.timing().secondsPerEntry"), 0.015)
+        self.page.evaluate("WorkbenchTools.learn('secondsPerEntry', 40, 2000)")
+        self.assertAlmostEqual(self.page.evaluate("WorkbenchTools.timing().secondsPerEntry"), 50 / 3000)
+        self.page.evaluate("WorkbenchTools.learn('secondsPerEntry', 400, 40000)")
+        self.assertAlmostEqual(self.page.evaluate("WorkbenchTools.timing().secondsPerEntry"), (50 + 400) / 43000)
+        self.page.evaluate("WorkbenchTools.learn('secondsPerEntry', 20, 1000)")           # weighed against the cap, 40,000
+        self.assertAlmostEqual(self.page.evaluate("WorkbenchTools.timing().secondsPerEntry"), (450 / 43000 * 40000 + 20) / 41000)
 
     def test_estimates_follow_a_real_phone_export(self):
         # Galaxy A14, SRD export (212 pages, 58 s): the first 40 pages arrive at 32 s (starting the printers), the rest
@@ -161,17 +166,27 @@ class WorkbenchTest(unittest.TestCase):
         known = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(59, true); return steps.map(([f, s]) => e(f, s)); }", steps)
         # The prediction counted down, handing over to the measured pace as pages are done (in reality 54, 26, 12, 8, 4 s).
         self.assertEqual([round(v) for v in known], [55, 27, 10, 8, 2])
+        first = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(null); return steps.map(([f, s]) => e(f, s)); }", steps)
+        self.assertEqual(first[:2], [None, None])                                    # no pace until 10% and a second report
+        self.assertEqual([round(v) for v in first[2:]], [9, 8, 2])                    # in reality 12, 8 and 4 s were left
         # Galaxy S26 Ultra, full library (1,840 pages, 23 s) predicted from an SRD run (26.8 s): the prediction alone
         # stayed 4 s high to the end (startup counts for more on 214 sheets); with the pace it ends near the truth.
         s26 = [(0, 3), (240 / 1840, 6), (512 / 1840, 9), (768 / 1840, 12), (1008 / 1840, 16), (1376 / 1840, 19), (1808 / 1840, 23)]
         full = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(26.8, true); return steps.map(([f, s]) => e(f, s)); }", s26)
         self.assertEqual([round(v) for v in full], [24, 21, 17, 14, 11, 6, 0])
-        # Generation follows its prediction only (its progress runs ahead of the time it takes).
-        steady = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(26.8); return steps.map(([f, s]) => e(f, s)); }", s26)
-        self.assertEqual([round(v, 1) for v in steady], [23.8, 20.8, 17.8, 14.8, 10.8, 7.8, 3.8])
-        first = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(null); return steps.map(([f, s]) => e(f, s)); }", steps)
-        self.assertEqual(first[:2], [None, None])                                    # no pace until a second report
-        self.assertEqual([round(v) for v in first[2:]], [9, 8, 2])                    # in reality 12, 8 and 4 s were left
+        # Without `follow`, the prediction alone.
+        alone = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(26.8); return steps.map(([f, s]) => e(f, s)); }", s26)
+        self.assertEqual([round(v, 1) for v in alone], [23.8, 20.8, 17.8, 14.8, 10.8, 7.8, 3.8])
+
+    def test_the_note_counts_down_steadily_whatever_the_estimate_does(self):
+        self.open()
+        # Each second the shown time falls by half a second to two, never more, never climbs: an estimate 12 s lower
+        # all at once (the S26 export fell 5 s in one step) is caught up over the seconds that follow.
+        shown = self.page.evaluate("""() => { const s = WorkbenchTools.steady();
+            return [[30, 0], [29, 1], [17, 2], [16, 3], [15, 4], [14, 5], [13, 6], [30, 7], [30, 8], [null, 9]].map(([left, t]) => s(left, t * 1000)); }""")
+        self.assertEqual(shown, [30, 29, 27, 25, 23, 21, 19, 18.5, 18, 18])
+        steps = [round(a - b, 3) for a, b in zip(shown, shown[1:])]
+        self.assertTrue(all(0 <= step <= 2 for step in steps), steps)
 
     def test_restore_reset_and_custom_artwork_payloads(self):
         self.open()

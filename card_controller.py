@@ -203,14 +203,18 @@ class GeneratorRequestHandler(LocalRequestHandler):
                 
                 # The deck stays in memory until it is split into its sheet files.
                 output_path = os.path.join(SCRIPT_DIR, output_filename)
-                result = generate_html_isolated(payload, output_html_path=output_path, keep_document=True)
-                document = result.pop('document', None)
-                if result.get("card_count", 0):
-                    manifest = write_batches(output_path, text=document)
-                else:
-                    manifest = None
-                    if document is not None:
-                        write_text(output_path, document)
+                import generate_progress
+                try:
+                    result = generate_html_isolated(payload, output_html_path=output_path, keep_document=True)
+                    document = result.pop('document', None)
+                    if result.get("card_count", 0):
+                        manifest = write_batches(output_path, text=document, progress=generate_progress.writing)
+                    else:
+                        manifest = None
+                        if document is not None:
+                            write_text(output_path, document)
+                finally:
+                    generate_progress.end()     # the countdown's deck is written (or failed)
                 
                 if 'application/json' in self.headers.get('Accept', ''):
                     self.send_json({**result, 'sheet_count': manifest['sheet_count'] if manifest else 0,

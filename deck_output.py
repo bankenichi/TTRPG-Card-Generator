@@ -186,13 +186,13 @@ def split_document(text):
     return text[:match.start(1)], sheets, text[match.end(1):]
 
 
-def write_batches(path, sheets_per_batch=BATCH_SHEETS, platform='desktop', text=None):
+def write_batches(path, sheets_per_batch=BATCH_SHEETS, platform='desktop', text=None, progress=None):
     """Package immutable rendered sheets behind a bounded continuous viewer.
 
     Keep the old call signature for controllers. The manifest, rather than the
     viewer document, supplies source sheets to PDF export. `text` is the deck
     when the caller has it in memory (deck_build.generate_deck(keep_document=True));
-    otherwise it is read from `path`.
+    otherwise it is read from `path`. `progress(done, total)` hears of each sheet written (the countdown).
     """
     from workbench_ui import render_viewer
     path = Path(path)
@@ -205,9 +205,11 @@ def write_batches(path, sheets_per_batch=BATCH_SHEETS, platform='desktop', text=
     share = (lambda sheet: sheet) if ART_SCRIPT in tail else share_art
     tail = with_art_script(tail)
     paths = [path.with_name(f'{path.stem}_sheet_{i+1:04d}.html') for i in range(len(sheets))]
-    for output, sheet in zip(paths, sheets):
+    for number, (output, sheet) in enumerate(zip(paths, sheets), 1):
         with output.open('w', encoding='utf-8', newline='') as target:
             target.write(head + share(sheet) + tail)
+        if progress is not None and number % 20 == 0:
+            progress(number, len(sheets))
     manifest = {'files': [p.name for p in paths], 'sheet_count': len(sheets),
                 'kind': 'Backs' if path.stem.endswith('Backs') else 'Cards', 'platform': platform}
     # The viewer finds cards by their text through the app's server (search_deck).

@@ -85,13 +85,33 @@
   }
   // Countdowns on the floating note, at no cost to the device. A deck is predicted as this device's average seconds
   // per entry times the entries the deck asks for (the catalog counts each category's; a filter keeps its share of
-  // the values); a PDF as its average seconds per sheet times the deck's sheets. Each run updates the average, so a
-  // full library is foreseen at its own size, not at the size of the last deck. Only a device's first run, with
-  // nothing to go by, follows the progress it reports. Kept in this browser's storage only.
+  // the values); a PDF as its average seconds per sheet times the deck's sheets. Each run adds to the average by its
+  // size, so a full library is foreseen at its own size, not at the size of the last deck. As the work goes on the
+  // estimate hands over to the pace it is seen to go at; a device's first run, with nothing to go by, has only that.
+  // The note follows the estimate at the clock's pace (steady). Kept in this browser's storage only.
   const timingKey='ttrpg.timing.v2';
   function timing(){try{return JSON.parse(localStorage.getItem(timingKey)||'null')||{};}catch(_){return {};}}
   function keepTiming(value){try{localStorage.setItem(timingKey,JSON.stringify(value));}catch(_){}}
-  function learn(name,value){if(!(value>0)||!isFinite(value))return;const saved=timing();keepTiming({...saved,[name]:saved[name]?(saved[name]+value)/2:value});}
+  // A run counts by its size (up to a cap, so the device's present pace counts most): a full library outweighs a
+  // small deck, whose fixed costs and smaller share of parallel work make each card dearer (S26: 0.0017 s an entry
+  // on the SRD, 0.00085 on the full library).
+  const learnedWeight={secondsPerEntry:40000,secondsPerSheet:4000};
+  function learn(name,seconds,count){
+    if(!(seconds>0)||!(count>0)||!isFinite(seconds))return;
+    const saved=timing(),weight=saved[name]?Math.min(saved[name+'Weight']||0,learnedWeight[name]||count):0;
+    keepTiming({...saved,[name]:((saved[name]||0)*weight+seconds)/(weight+count),[name+'Weight']:weight+count});
+  }
+  // What the note shows: the estimate, followed at between half a second and two seconds a second, so it never
+  // drops in chunks nor climbs; a correction is spread over the seconds that follow.
+  function steady(){
+    let shown=null,at=0;
+    return (left,now)=>{
+      if(left===null||left===undefined||!isFinite(left))return shown;
+      if(shown===null){shown=Math.max(0,left);at=now;return shown;}
+      const dt=Math.max(0,(now-at)/1000),natural=shown-dt;at=now;
+      shown=Math.max(0,natural+Math.max(-dt,Math.min(0.5*dt,left-natural)));return shown;
+    };
+  }
   function expectedEntries(payload){
     let total=0;
     for(const dataset of payload.datasets||[]){
@@ -104,18 +124,27 @@
   // Seconds left: the prediction, counted down steadily; or, with nothing to go by, the pace of the progress reported
   // (from the first report: it comes late, loading and starting the printers, and the rest goes faster).
   // Time left: the prediction (this device's seconds per entry or sheet times this deck's count), counted down. With
-  // `follow` (export, whose pages come at an even pace) it hands over to the pace measured since the first report as
-  // the work gets done (half each halfway, all pace at the end), without jumps. Generation keeps the prediction: its
-  // progress runs ahead (planning is reported; assembling and writing the sheets come after). With no prediction, the pace.
-  function estimator(predicted, follow = false) {
-    let first = null;
+  // `follow` it hands over to the pace measured since the first report as the work gets done (half each halfway, all
+  // pace at the end). With no prediction, the pace.
+  function estimator(predicted, follow = false, start = 0.1) {
+    // The pace over the recent half of the time (3 s at least): a burst at the start, such as many small categories
+    // finishing at once on six processes, does not make the rest look quick. No pace before `start` of the work
+    // (generation on a phone goes unevenly until about half: a device's first deck counts its seconds until then).
+    const seen = [];
     return (fraction, elapsed) => {
-      if (fraction > 0 && first === null) first = {fraction, elapsed};
-      const pace = first && fraction > first.fraction && fraction >= 0.1 ? (1 - fraction) * (elapsed - first.elapsed) / (fraction - first.fraction) : null;
+      if (fraction > 0) seen.push([elapsed, fraction]);
+      let pace = null;
+      if (fraction >= start && seen.length > 1) {
+        const window = Math.max(3, elapsed / 2);
+        let from = seen[0];
+        for (const point of seen) { if (point[0] <= elapsed - window) from = point; else break; }
+        if (fraction > from[1] && elapsed > from[0]) pace = (1 - fraction) * (elapsed - from[0]) / (fraction - from[1]);
+      }
       if (!predicted) return pace;
       return pace === null || !follow ? predicted - elapsed : (1 - fraction) * (predicted - elapsed) + fraction * pace;
     };
   }
+
   function timeLeft(seconds) {
     if(seconds<1.5)return 'almost done';
     const s=seconds<30?Math.ceil(seconds):Math.round(seconds/5)*5;
@@ -261,12 +290,12 @@
     // The server reports how far the deck has got (GET /generate-status: share done, seconds so far); the
     // note shows the time left at that rate. Until the first report, this device's last time for the same
     // deck, if any, else the seconds so far. One small request a second, never two at once.
-    let live=null,asking=false;const estimate=estimator(predicted);
+    let live=null,asking=false;const estimate=estimator(predicted,true,0.5),show=steady();
     const ask=async()=>{if(asking||kind!=='Cards')return;asking=true;try{const answer=await (await fetch('/generate-status')).json();
       if(answer.state==='generating')live={fraction:answer.fraction,elapsed:answer.elapsed,at:performance.now()};}catch(_){}finally{asking=false;}};
     const tick=()=>{
       const elapsed=(performance.now()-started)/1000;
-      const left=estimate(live?live.fraction:0,live?live.elapsed+(performance.now()-live.at)/1000:elapsed);
+      const left=show(estimate(live?live.fraction:0,live?live.elapsed+(performance.now()-live.at)/1000:elapsed),performance.now());
       activity(left===null?`${label} ${Math.floor(elapsed)} s`:`${label} ${timeLeft(left)}`,{busy:true});ask();
     };
     tick();const ticker=setInterval(tick,1000);
@@ -279,7 +308,7 @@
         $('result-panel').hidden=false;$('result-title').textContent=`${result.card_count.toLocaleString()} cards, ready to deal.`;
         $('result-detail').textContent=`${result.item_count.toLocaleString()} entries · ${result.sheet_count.toLocaleString()} sheets · Letter paper`;
         $('preview-link').href=result.preview;$('summary-open').href=result.preview;$('result-types').replaceChildren();
-        generatedSignature=JSON.stringify(payload);clearInterval(ticker);if(entries)learn('secondsPerEntry',(performance.now()-started)/1000/entries);
+        generatedSignature=JSON.stringify(payload);clearInterval(ticker);if(entries)learn('secondsPerEntry',(performance.now()-started)/1000,entries);
         activity(`${result.card_count.toLocaleString()} cards ready · ${result.sheet_count.toLocaleString()} sheets`,{timeout:5000});
         renderCategories(result);
       }
@@ -293,7 +322,7 @@
     $('export-cards').disabled=true;$('export-backs').disabled=true;$('summary-export').disabled=true;
     activity('Preparing your PDF…',{busy:true});reveal('export-panel');
     try {
-      const job=await post('/export-pdf',{kind}),started=performance.now(),perSheet=timing().secondsPerSheet;let estimate=null;
+      const job=await post('/export-pdf',{kind}),started=performance.now(),perSheet=timing().secondsPerSheet,show=steady();let estimate=null;
       if(config.platform==='android'&&window.AndroidUI?.beginExport)window.AndroidUI.beginExport(job.id);
       let result;
       do {
@@ -305,10 +334,10 @@
         if(total){$('export-progress').max=total;$('export-progress').value=complete;}
         $('export-heading').textContent=result.phase==='assembling'?'Finishing your PDF':'Creating your PDF';
         if(total&&!estimate)estimate=estimator(perSheet?total*perSheet:null,true);
-        const elapsed=(performance.now()-started)/1000,left=estimate?estimate(complete/total,elapsed):null;
+        const elapsed=(performance.now()-started)/1000,left=estimate?show(estimate(complete/total,elapsed),performance.now()):null;
         activity(result.phase==='assembling'?'Finishing your PDF…':total?`Exporting PDF… ${complete} / ${total}${left===null?'':' · '+timeLeft(left)}`:'Preparing your PDF…',{busy:true});
       } while(result.state!=='complete');
-      if(result.total_sheets)learn('secondsPerSheet',(performance.now()-started)/1000/result.total_sheets);
+      if(result.total_sheets)learn('secondsPerSheet',(performance.now()-started)/1000,result.total_sheets);
       pdfResult=result;$('export-heading').textContent='Your PDF is ready.';$('export-message').textContent=`One complete PDF · ${(result.bytes/1000000).toFixed(1)} MB · Print at 100% on Letter paper.`;
       $('pdf-download').href=result.download;$('pdf-download').download=result.download.split('/').pop();$('pdf-download').hidden=false;
       $('pdf-share').hidden=!(config.platform==='android'&&window.AndroidUI?.sharePdf);
@@ -330,7 +359,7 @@
   $('export-cards').addEventListener('click',()=>exportPdf('Cards'));$('summary-export').addEventListener('click',()=>exportPdf('Cards'));
   $('select-all').addEventListener('click',()=>{const all=names.every(name=>state.selected.includes(name));state.selected=all?[]:[...names];persist();renderLibrary();renderFilters();renderSummary();});
  $('export-backs').addEventListener('click',()=>exportPdf('Backs'));
-  window.WorkbenchTools={buildPayload,getSelection:()=>JSON.parse(JSON.stringify(state)),timeLeft,estimator,expectedEntries,learn,timing};
+  window.WorkbenchTools={buildPayload,getSelection:()=>JSON.parse(JSON.stringify(state)),timeLeft,estimator,steady,expectedEntries,learn,timing};
   if(config.platform==='android')document.querySelectorAll('a[target="_blank"]').forEach(link=>link.removeAttribute('target'));
   if(config.pdfExport===false){$('export-cards').hidden=true;$('export-backs').hidden=true;}
   renderLibrary();renderFilters();renderAppearance();renderSummary();

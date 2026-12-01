@@ -106,6 +106,7 @@ un_parts, given,
         return share_document_art(sanitize_deck(label_sources(document, labels)[0]))
 
     def done(result, document):
+        progress.assembling(progress.MERGED)
         if keep_document:
             result['document'] = document
         else:
@@ -120,10 +121,12 @@ un_parts, given,
     # for while another is being generated is refused there.
     names = [str(dataset.get('name') or 'Cards') for dataset in datasets]
     progress.begin({index: progress.cost(part, work_dir) for index, part in enumerate(parts)} or {0: 1.0})
+    # The controllers end it once the sheets are written (deck_output.write_batches reports them); a failure here ends it.
     try:
         if len(datasets) <= 1:
             with progress.task(0):
                 result = generate_html(payload, output_html_path=output_html_path, document_only=True)
+            progress.tasks_done()
             if not result.get('card_count', 0) or 'document' not in result:
                 return result
             document = finished(result.pop('document'))
@@ -138,9 +141,11 @@ un_parts, given,
             for index, part in enumerate(parts):
                 with progress.task(index):
                     outcomes.append(generate_part(part, generate_html, labels))
+        progress.tasks_done()
         return _merged(outcomes, done, names)
-    finally:
+    except BaseException:
         progress.end()
+        raise
 
 
 def _merged(outcomes, done, names):
