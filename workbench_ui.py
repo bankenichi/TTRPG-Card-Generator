@@ -1,5 +1,7 @@
 """Controller-only presentation. No generated-card styles or rendering logic."""
+import html
 import json
+import sys
 from pathlib import Path
 
 UI_DIR = Path(__file__).resolve().parent / 'ui'
@@ -45,8 +47,31 @@ def render_installer():
     return _render('installer.html.template', {}, 'installer.js')
 
 
+# Licence texts shown inline; larger files (Chromium's third-party notices, 2 MB) are named instead.
+_INLINE_LICENCE_BYTES = 200_000
+
+
+def _licences(android=None):
+    """The open-source notices of what this platform ships, as <details> blocks (licenses/index.json)."""
+    if android is None:
+        android = hasattr(sys, 'getandroidapilevel')
+    root = UI_DIR.parent
+    blocks = []
+    for entry in json.loads((root / 'licenses' / 'index.json').read_text(encoding='utf-8')):
+        if ('android' if android else 'desktop') not in entry['platforms']:
+            continue
+        path = root / entry['file']
+        if path.is_file() and path.stat().st_size <= _INLINE_LICENCE_BYTES:
+            body = f'<pre>{html.escape(path.read_text(encoding="utf-8", errors="replace"))}</pre>'
+        else:
+            body = f'<p class="help">The full text is in the app folder: {html.escape(entry["file"])}</p>'
+        blocks.append(f'<details class="licence"><summary><strong>{html.escape(entry["name"])}</strong> · '
+                      f'{html.escape(entry["license"])}<br><span class="help">{html.escape(entry["notice"])}</span></summary>{body}</details>')
+    return ''.join(blocks)
+
+
 def render_about():
-    return _shell(_read('about.html.template'))
+    return _shell(_read('about.html.template')).replace('__LICENCES__', _licences())
 
 
 def render_privacy():

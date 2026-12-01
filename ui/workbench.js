@@ -17,6 +17,9 @@
   const state = {selected:[],filters:{},assets:{...defaults},active:catalog.Items?'Items':names[0]};
   const uploads = {};
   let generating = false, exporting = false, pdfResult = null;
+  // The deck request the last generated deck was made from: while the selection still matches it, the
+  // sticky panel offers that deck (Open deck, Export PDF) instead of generating it again.
+  let generatedSignature = null, activityTimer = 0;
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey)||'null');
     if (saved) {
@@ -46,6 +49,17 @@
   function setStatus(message,error=false,busy=false) {
     $('status').textContent=message;$('status').classList.toggle('error',error);$('status').classList.toggle('busy',busy);
   }
+  // A floating note over the page: busy while a deck or PDF is being made, then a short-lived result.
+  // #status says the same for screen readers, so this one is aria-hidden.
+  function activity(message,{busy=false,error=false,timeout=0}={}) {
+    const node=$('activity');clearTimeout(activityTimer);
+    if(!message){node.hidden=true;return;}
+    node.textContent=message;node.classList.toggle('busy',busy);node.classList.toggle('error',error);node.hidden=false;
+    if(timeout)activityTimer=setTimeout(()=>{node.hidden=true;},timeout);
+  }
+  function reveal(id) {
+    $(id).scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'nearest'});
+  }
   function selectCategory(name,include) {
     state.selected=include?[...new Set([...state.selected,name])]:state.selected.filter(n=>n!==name);
     if(include)state.active=name;
@@ -66,6 +80,8 @@
     }
     if(!visible)container.append(element('div','no-results','No matching categories.'));
     $('selected-count').textContent=`${state.selected.length} selected`;
+    const all=names.length>0&&names.every(name=>state.selected.includes(name));
+    $('select-all').textContent=all?'Clear all':'Select all';$('select-all').disabled=!names.length;
   }
   function displayValue(key,value) {
     if(key==='size')return {T:'Tiny',S:'Small',M:'Medium',L:'Large',H:'Huge',G:'Gargantuan',C:'Colossal'}[value]||value;
@@ -114,6 +130,8 @@
       entry.append(remove,element('strong','',name),element('span','',description||'All values included'));container.append(entry);
     });
     $('generateBtn').disabled=generating||!count;$('generateBacksBtn').disabled=generating;
+    const ready=!generating&&count>0&&generatedSignature!==null&&generatedSignature===JSON.stringify(buildPayload('Cards'));
+    $('generateBtn').hidden=ready;$('deck-actions').hidden=!ready;$('summary-export').disabled=exporting;
     $('appearance-label').textContent=uploads.background?'Custom background':state.assets.background===defaults.background?'Classic parchment':state.assets.background==='Default'?'Automatic artwork':pretty(state.assets.background);
   }
   function showSection(name) {
@@ -175,26 +193,31 @@
   async function generate(kind) {
     if(generating)return;
     const payload=buildPayload(kind);if(kind==='Cards'&&!payload.datasets.length){setStatus('Select at least one content category.');return;}
+    if(kind==='Cards')generatedSignature=null;
     generating=true;renderSummary();setStatus(kind==='Cards'?'Generating your deck…':'Generating card backs…',false,true);
+    activity(kind==='Cards'?'Generating your deck…':'Generating card backs…',{busy:true});
     $(kind==='Cards'?'result-panel':'backs-panel').hidden=true;
     try {
       const result=await post(kind==='Cards'?'/generate':'/generate_backs',payload);
-      if(!result.card_count){setStatus('No cards matched these filters. Adjust the selection and try again.');return;}
-      if(kind==='Backs'){$('backs-panel').hidden=false;$('backs-preview-link').href=result.preview;}
+      if(!result.card_count){setStatus('No cards matched these filters. Adjust the selection and try again.');activity('No cards matched these filters.',{error:true,timeout:5000});return;}
+      if(kind==='Backs'){$('backs-panel').hidden=false;$('backs-preview-link').href=result.preview;activity('Card backs are ready.',{timeout:4000});}
       else {
         $('result-panel').hidden=false;$('result-title').textContent=`${result.card_count.toLocaleString()} cards, ready to deal.`;
         $('result-detail').textContent=`${result.item_count.toLocaleString()} entries · ${result.sheet_count.toLocaleString()} sheets · Letter paper`;
-        $('preview-link').href=result.preview;$('result-types').replaceChildren();
+        $('preview-link').href=result.preview;$('summary-open').href=result.preview;$('result-types').replaceChildren();
+        generatedSignature=JSON.stringify(payload);
+        activity(`${result.card_count.toLocaleString()} cards ready · ${result.sheet_count.toLocaleString()} sheets`,{timeout:5000});
         Object.entries(result.type_counts||{}).sort((a,b)=>b[1]-a[1]).forEach(([name,count])=>$('result-types').append(element('span','',`${name} · ${count}`)));
       }
       setStatus(kind==='Backs'?'Card backs are ready to preview or export.':'Your deck is ready. Preview it or save a complete PDF.');
-      $(kind==='Backs'?'backs-panel':'result-panel').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'nearest'});
-    } catch(error){setStatus(error.message,true);}finally{generating=false;renderSummary();}
+      reveal(kind==='Backs'?'backs-panel':'result-panel');
+    } catch(error){setStatus(error.message,true);activity(error.message,{error:true,timeout:7000});}finally{generating=false;renderSummary();}
   }
   async function exportPdf(kind) {
     if(exporting){setStatus('A PDF export is already in progress.');return;}
     exporting=true;pdfResult=null;$('export-panel').hidden=false;$('pdf-download').hidden=true;$('pdf-share').hidden=true;$('pdf-print').hidden=true;$('export-heading').textContent='Preparing your PDF';$('export-message').textContent=config.platform==='android'?'Keep the app open while the PDF is created.':'You can keep this window open while the PDF is created.';$('export-progress').removeAttribute('value');
-    $('export-cards').disabled=true;$('export-backs').disabled=true;
+    $('export-cards').disabled=true;$('export-backs').disabled=true;$('summary-export').disabled=true;
+    activity('Preparing your PDF…',{busy:true});reveal('export-panel');
     try {
       const job=await post('/export-pdf',{kind});
       if(config.platform==='android'&&window.AndroidUI?.beginExport)window.AndroidUI.beginExport(job.id);
@@ -207,13 +230,15 @@
         $('export-progress-label').textContent=total?`${complete} / ${total} pages`:'';
         if(total){$('export-progress').max=total;$('export-progress').value=complete;}
         $('export-heading').textContent=result.phase==='assembling'?'Finishing your PDF':'Creating your PDF';
+        activity(result.phase==='assembling'?'Finishing your PDF…':total?`Exporting PDF… ${complete} / ${total} pages`:'Preparing your PDF…',{busy:true});
       } while(result.state!=='complete');
       pdfResult=result;$('export-heading').textContent='Your PDF is ready.';$('export-message').textContent=`One complete PDF · ${(result.bytes/1000000).toFixed(1)} MB · Print at 100% on Letter paper.`;
       $('pdf-download').href=result.download;$('pdf-download').download=result.download.split('/').pop();$('pdf-download').hidden=false;
       $('pdf-share').hidden=!(config.platform==='android'&&window.AndroidUI?.sharePdf);
       $('pdf-print').hidden=!(config.platform==='android'&&window.AndroidUI?.printPdf);
       setStatus('PDF export complete.');
-    } catch(error){$('export-heading').textContent='Export needs attention';$('export-message').textContent=error.message;setStatus(error.message,true);}finally{exporting=false;$('export-cards').disabled=false;$('export-backs').disabled=false;}
+      activity(`PDF ready · ${(result.bytes/1000000).toFixed(1)} MB`,{timeout:5000});reveal('export-panel');
+    } catch(error){$('export-heading').textContent='Export needs attention';$('export-message').textContent=error.message;setStatus(error.message,true);activity(error.message,{error:true,timeout:7000});}finally{exporting=false;$('export-cards').disabled=false;$('export-backs').disabled=false;$('summary-export').disabled=false;}
   }
   $('pdf-download').addEventListener('click',event=>{if(config.platform==='android'&&window.AndroidUI?.savePdf&&pdfResult){event.preventDefault();window.AndroidUI.savePdf(pdfResult.download.split('/').pop());}});
   $('pdf-share').addEventListener('click',()=>{if(pdfResult)window.AndroidUI?.sharePdf(pdfResult.download.split('/').pop());});
@@ -225,7 +250,9 @@
   $('reset-appearance').addEventListener('click',()=>{state.assets={...defaults};Object.keys(uploads).forEach(key=>delete uploads[key]);persist();renderAppearance();renderSummary();});
   $('reset-deck').addEventListener('click',()=>{state.selected=[];state.filters={};state.assets={...defaults};Object.keys(uploads).forEach(key=>delete uploads[key]);$('category-search').value='';persist();renderLibrary();renderFilters();renderAppearance();renderSummary();setStatus('Deck selections reset.');});
   $('generateBtn').addEventListener('click',()=>generate('Cards'));$('generateBacksBtn').addEventListener('click',()=>generate('Backs'));
-  $('export-cards').addEventListener('click',()=>exportPdf('Cards'));$('export-backs').addEventListener('click',()=>exportPdf('Backs'));
+  $('export-cards').addEventListener('click',()=>exportPdf('Cards'));$('summary-export').addEventListener('click',()=>exportPdf('Cards'));
+  $('select-all').addEventListener('click',()=>{const all=names.every(name=>state.selected.includes(name));state.selected=all?[]:[...names];persist();renderLibrary();renderFilters();renderSummary();});
+ $('export-backs').addEventListener('click',()=>exportPdf('Backs'));
   window.WorkbenchTools={buildPayload,getSelection:()=>JSON.parse(JSON.stringify(state))};
   if(config.platform==='android')document.querySelectorAll('a[target="_blank"]').forEach(link=>link.removeAttribute('target'));
   if(config.pdfExport===false){$('export-cards').hidden=true;$('export-backs').hidden=true;}

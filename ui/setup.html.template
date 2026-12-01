@@ -13,6 +13,6 @@
 <section class="panel setup-panel"><div class="eyebrow">From your device</div><h2>Already have a ZIP?</h2><p class="help">Choose an archive containing a compatible data folder. Existing data is replaced only after a successful import.</p><form id="zip-form"><div class="field"><label for="dataset-zip">Data archive</label><input id="dataset-zip" type="file" accept=".zip,application/zip,application/x-zip-compressed"></div><button id="zip-button" type="submit">Import ZIP archive</button></form></section>
 </div>
 <div id="setup-status" class="status" role="status" aria-live="polite" hidden></div>
-<p class="help" style="margin-top:25px">Custom repositories and ZIP archives should contain data/class and data/spells folders.</p><p class="help"><a href="/about">About &amp; licenses</a> · <a href="/privacy">Privacy policy</a></p>
+<p class="help" style="margin-top:25px">Import only data you have the right to use. Custom repositories and ZIP archives should contain data/class and data/spells folders.</p><p class="help"><a href="/about">About &amp; licenses</a> · <a href="/privacy">Privacy policy</a></p>
 </main><script>window.SETUP=__BOOTSTRAP__;</script><script>__SCRIPT__</script>
 </body></html>
