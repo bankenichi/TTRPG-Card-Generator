@@ -234,18 +234,38 @@
         return m;
     };
     const CAPS = {butt: 0, round: 1, square: 2}, JOINS = {miter: 0, round: 1, bevel: 2};
-    const artBody = (svg, rgb, scale) => {
+    // fold: art drawn as one group with an opacity (the watermarks) is drawn without that group, and artBody.opacity is
+    // the opacity the caller applies with its own: a viewer composites one group, not one within another (pdfium,
+    // which Chrome and Android show PDFs with, takes as long for the nested pair as for a group per shape).
+    const artBody = (svg, rgb, scale, fold = false) => {
         const body = [];
+        const top = [...svg.children].filter(c => !['title', 'desc', 'defs'].includes(c.localName));
+        const folded = fold && top.length === 1 && top[0].localName === 'g' && !top[0].getAttribute('transform') &&
+            parseFloat(top[0].getAttribute('opacity') ?? 1) < 1 ? top[0] : null;
+        artBody.opacity = folded ? parseFloat(folded.getAttribute('opacity')) : 1;
         const inherited = {fill: svg.getAttribute('fill') || 'black', stroke: svg.getAttribute('stroke') || 'none', 'stroke-width': svg.getAttribute('stroke-width') || '1',
             'stroke-linecap': svg.getAttribute('stroke-linecap') || 'butt', 'stroke-linejoin': svg.getAttribute('stroke-linejoin') || 'miter', 'fill-rule': 'nonzero'};
-        const walk = (node, style, matrixScale, ops) => {
+        // boxes: where each shape drawn lies, in node's space (for the bounds of a group around them).
+        const walk = (node, style, matrixScale, ops, boxes) => {
             for (const child of node.children) {
                 const tag = child.localName, s = {...style};
                 for (const key in s) { const v = child.getAttribute(key); if (v !== null) s[key] = v; }
                 const t = child.getAttribute('transform');
+                const opacity = child === folded ? 1 : parseFloat(child.getAttribute('opacity') ?? 1);
                 if (tag === 'g') {
-                    if (t) { const m = parseTransform(t); ops.push('q', m.map(num).join(' ') + ' cm'); walk(child, s, matrixScale * Math.hypot(m[0], m[1]), ops); ops.push('Q'); }
-                    else walk(child, s, matrixScale, ops);
+                    const m = t ? parseTransform(t) : null, inner = [], within = [];
+                    if (m) inner.push('q', m.map(num).join(' ') + ' cm');
+                    walk(child, s, m ? matrixScale * Math.hypot(m[0], m[1]) : matrixScale, inner, within);
+                    if (m) inner.push('Q');
+                    if (within.length) {
+                        let box = [Math.min(...within.map(b => b[0])), Math.min(...within.map(b => b[1])), Math.max(...within.map(b => b[2])), Math.max(...within.map(b => b[3]))];
+                        if (m) box = transformBox(m, box);
+                        boxes.push(box);
+                        // A group's opacity applies to what it holds drawn together (the watermarks: their shapes are opaque
+                        // within one group, which a viewer composites once rather than once a shape).
+                        if (opacity < 1) { ops.push('q', gstate([['ca', opacity]]), form(inner.join('\n'), true, box), 'Q'); continue; }
+                    }
+                    ops.push(...inner);
                     continue;
                 }
                 if (tag === 'title' || tag === 'desc' || tag === 'defs') continue;
@@ -270,21 +290,21 @@
                 if (s.stroke !== 'none' && parseFloat(s['stroke-width']) > 0)
                     part.push(rgb + ' RG ' + rgb + ' rg', gstate([['CA', 1], ['LC', CAPS[s['stroke-linecap']]], ['LJ', JOINS[s['stroke-linejoin']]], ['LW', parseFloat(s['stroke-width'])], ['ML', 4], ['ca', 1]]), path, 'S');
                 if (t) part.push('Q');
-                const opacity = parseFloat(child.getAttribute('opacity') ?? 1);
-                if (opacity < 1) {
-                    const width = s.stroke !== 'none' ? parseFloat(s['stroke-width']) || 0 : 0, margin = width * 2 + 1;
-                    let [x0, y0, x1, y1] = bounds(segs);
-                    let box = [x0 - margin, y0 - margin, x1 + margin, y1 + margin];
-                    if (t) box = transformBox(parseTransform(t), box);
-                    ops.push('q', gstate([['ca', opacity]]), form(part.join('\n'), true, box), 'Q');
-                } else ops.push(...part);
+                const width = s.stroke !== 'none' ? parseFloat(s['stroke-width']) || 0 : 0, margin = width * 2 + 1;
+                let [x0, y0, x1, y1] = bounds(segs);
+                let box = [x0 - margin, y0 - margin, x1 + margin, y1 + margin];
+                if (t) box = transformBox(parseTransform(t), box);
+                boxes.push(box);
+                if (opacity < 1) ops.push('q', gstate([['ca', opacity]]), form(part.join('\n'), true, box), 'Q');
+                else ops.push(...part);
             }
         };
-        walk(svg, inherited, 1, body);
+        walk(svg, inherited, 1, body, []);
         return body.join('\n');
     };
     // An <svg> laid out at box (in the card's own space), its viewport clipped, its art at the device matrix.
-    function drawArt(svg, box, rgb, M, clipBox = box) {
+    // fold (see artBody): drawArt.opacity is then the opacity the caller has to apply.
+    function drawArt(svg, box, rgb, M, clipBox = box, fold = false) {
         const [x, y, w, h] = box;
         const vb = (svg.getAttribute('viewBox') || `0 0 ${w} ${h}`).match(NUMBER).map(Number);
         const scale = Math.min(w / vb[2], h / vb[3]);
@@ -295,10 +315,16 @@
         const clip = M[1] === 0 && M[2] === 0 ? `${num(c[0][0])} ${num(c[0][1])} ${num(c[2][0] - c[0][0])} ${num(c[2][1] - c[0][1])} re`
             : `${num(c[0][0])} ${num(c[0][1])} m\n${c.slice(1).map(p => num(p[0]) + ' ' + num(p[1]) + ' l').join('\n')}\nh`;
         const full = [scale * M[0], scale * M[1], scale * M[2], scale * M[3], tx * M[0] + ty * M[2] + M[4], tx * M[1] + ty * M[3] + M[5]];
-        const deviceScale = Math.hypot(M[0], M[1]) * scale, key = svg.outerHTML + '|' + rgb + '|' + deviceScale;
+        const deviceScale = Math.hypot(M[0], M[1]) * scale, key = svg.outerHTML + '|' + rgb + '|' + deviceScale + (fold ? '|fold' : '');
         // The art's own drawing does not depend on where it stands: one shared form, placed by the same matrix.
-        let body = state.bodies.get(key);
-        if (body === undefined) { body = form(artBody(svg, rgb, deviceScale), false, [vb[0] - vb[2], vb[1] - vb[3], vb[0] + 2 * vb[2], vb[1] + 2 * vb[3]]); state.bodies.set(key, body); }
+        let found = state.bodies.get(key);
+        if (found === undefined) {
+            const drawing = artBody(svg, rgb, deviceScale, fold);
+            found = [form(drawing, false, [vb[0] - vb[2], vb[1] - vb[3], vb[0] + 2 * vb[2], vb[1] + 2 * vb[3]]), artBody.opacity];
+            state.bodies.set(key, found);
+        }
+        const [body, opacity] = found;
+        drawArt.opacity = opacity;
         const xs = c.map(q => q[0]), ys = c.map(q => q[1]);
         drawArt.bounds = [Math.min(...xs) - 1, Math.min(...ys) - 1, Math.max(...xs) + 1, Math.max(...ys) + 1];
         return `q\n${clip}\nW n\nq\n${full.map(num).join(' ')} cm\n${body}\nQ\nQ`;
@@ -403,7 +429,7 @@
             for (const svg of arts) {
                 if (!svg.classList.contains('watermark')) continue;
                 const s = getComputedStyle(svg), [ax, ay, aw, ah] = local(svg.getBoundingClientRect());
-                const body = drawArt(svg, [ax - ox, ay - oy, aw, ah], color(s.color)[0], M), opacity = parseFloat(s.opacity);
+                const body = drawArt(svg, [ax - ox, ay - oy, aw, ah], color(s.color)[0], M, undefined, true), opacity = parseFloat(s.opacity) * drawArt.opacity;
                 if (opacity < 1) ops.push('q', gstate([['ca', opacity]]), form(body, true, drawArt.bounds), 'Q'); else ops.push(body);
             }
             const fills = [];
