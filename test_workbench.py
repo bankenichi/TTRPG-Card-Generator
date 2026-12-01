@@ -1,6 +1,7 @@
 """Exercise selection contracts and the bounded viewer in an actual JS engine."""
 import base64
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,6 +10,8 @@ from deck_output import split_document, write_batches
 from workbench_ui import render_workbench, render_viewer, render_setup, render_installer, render_about
 
 ROOT = Path(__file__).resolve().parent
+# The bundled browser, as the app uses it (and as other test modules set it when the whole suite runs).
+os.environ.setdefault('PLAYWRIGHT_BROWSERS_PATH', str(ROOT / 'pdf-browser'))
 
 
 class WorkbenchTest(unittest.TestCase):
@@ -156,7 +159,13 @@ class WorkbenchTest(unittest.TestCase):
         self.open()
         steps = [(0, 4), (40 / 212, 32), (144 / 212, 46), (160 / 212, 50), (196 / 212, 54)]
         known = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(59); return steps.map(([f, s]) => e(f, s)); }", steps)
-        self.assertEqual([round(v) for v in known], [55, 27, 13, 9, 5])            # the prediction, counted down steadily
+        # The prediction counted down, handing over to the measured pace as pages are done (in reality 54, 26, 12, 8, 4 s).
+        self.assertEqual([round(v) for v in known], [55, 27, 10, 8, 2])
+        # Galaxy S26 Ultra, full library (1,840 pages, 23 s) predicted from an SRD run (26.8 s): the prediction alone
+        # stayed 4 s high to the end (startup counts for more on 214 sheets); with the pace it ends near the truth.
+        s26 = [(0, 3), (240 / 1840, 6), (512 / 1840, 9), (768 / 1840, 12), (1008 / 1840, 16), (1376 / 1840, 19), (1808 / 1840, 23)]
+        full = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(26.8); return steps.map(([f, s]) => e(f, s)); }", s26)
+        self.assertEqual([round(v) for v in full], [24, 21, 17, 14, 11, 6, 0])
         first = self.page.evaluate("(steps) => { const e = WorkbenchTools.estimator(null); return steps.map(([f, s]) => e(f, s)); }", steps)
         self.assertEqual(first[:2], [None, None])                                    # no pace until a second report
         self.assertEqual([round(v) for v in first[2:]], [9, 8, 2])                    # in reality 12, 8 and 4 s were left

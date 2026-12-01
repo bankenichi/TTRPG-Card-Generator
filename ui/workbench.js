@@ -103,12 +103,16 @@
   }
   // Seconds left: the prediction, counted down steadily; or, with nothing to go by, the pace of the progress reported
   // (from the first report: it comes late, loading and starting the printers, and the rest goes faster).
+  // Time left: the prediction (this device's seconds per entry or sheet times this deck's count), counted down, handing
+  // over to the pace measured since the first report as the work gets done (half each halfway, all pace at the end),
+  // so it starts from what is known and ends on what is seen, without jumps. With no prediction, the pace alone.
   function estimator(predicted) {
     let first = null;
     return (fraction, elapsed) => {
-      if (predicted) return predicted - elapsed;
       if (fraction > 0 && first === null) first = {fraction, elapsed};
-      return first && fraction > first.fraction && fraction >= 0.1 ? (1 - fraction) * (elapsed - first.elapsed) / (fraction - first.fraction) : null;
+      const pace = first && fraction > first.fraction && fraction >= 0.1 ? (1 - fraction) * (elapsed - first.elapsed) / (fraction - first.fraction) : null;
+      if (!predicted) return pace;
+      return pace === null ? predicted - elapsed : (1 - fraction) * (predicted - elapsed) + fraction * pace;
     };
   }
   function timeLeft(seconds) {
@@ -301,7 +305,7 @@
         $('export-heading').textContent=result.phase==='assembling'?'Finishing your PDF':'Creating your PDF';
         if(total&&!estimate)estimate=estimator(perSheet?total*perSheet:null);
         const elapsed=(performance.now()-started)/1000,left=estimate?estimate(complete/total,elapsed):null;
-        activity(result.phase==='assembling'?'Finishing your PDF…':total?`Exporting PDF… ${complete} / ${total} pages${left===null?'':' · '+timeLeft(left)}`:'Preparing your PDF…',{busy:true});
+        activity(result.phase==='assembling'?'Finishing your PDF…':total?`Exporting PDF… ${complete} / ${total}${left===null?'':' · '+timeLeft(left)}`:'Preparing your PDF…',{busy:true});
       } while(result.state!=='complete');
       if(result.total_sheets)learn('secondsPerSheet',(performance.now()-started)/1000/result.total_sheets);
       pdfResult=result;$('export-heading').textContent='Your PDF is ready.';$('export-message').textContent=`One complete PDF · ${(result.bytes/1000000).toFixed(1)} MB · Print at 100% on Letter paper.`;
