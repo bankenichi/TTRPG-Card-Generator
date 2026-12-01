@@ -72,9 +72,63 @@ class GroupingContractTest(unittest.TestCase):
         self.assertEqual(result['item_count'],1);self.assertEqual(result['card_count'],1)
         self.assertIn('Level 1',html);self.assertIn('Level 3',html)
 
-    def test_existing_element_family_still_uses_its_base_item(self):
+    def test_element_family_keeps_every_variant_text_and_joins_converging_tables(self):
+        # The SRD's Rings of Elemental Command: shared rules, a named focus per element, a spell table per element.
+        def ring(element, focus, spells):
+            return {'name': f'Test Ring ({element})', 'entries': ['Shared rule.', {'type': 'entries', 'name': element, 'entries': [focus]},
+                    {'type': 'table', 'colLabels': ['Plane', 'Spells'], 'rows': [[element, spells]]}]}
+        result, html = self.generate([ring('Air', 'You can fly.', 'Wind Wall'), ring('Earth', 'You can burrow.', 'Stoneskin'),
+                                      ring('Fire', 'You resist fire.', 'Fireball'), ring('Water', 'You can swim.', 'Ice Storm')])
+        self.assertEqual(result['item_count'], 1)
+        self.assertIn('Test Ring (Air, Earth, Fire, or Water)', html)
+        self.assertEqual(html.count('Shared rule.'), 1)
+        for text in ('You can fly.', 'You can burrow.', 'You resist fire.', 'You can swim.', 'Wind Wall', 'Stoneskin', 'Fireball', 'Ice Storm'):
+            self.assertIn(text, html)
+        self.assertEqual(html.count('<table'), 1)                    # converging tables: one table, every row
+
+    def test_diverging_tables_and_text_are_all_kept_under_each_variant(self):
+        result, html = self.generate([
+            {'name': 'Test Scroll (Level 1)', 'entries': ['Read it.', 'Save DC 13.', {'type': 'table', 'colLabels': ['A'], 'rows': [['one']]}]},
+            {'name': 'Test Scroll (Level 2)', 'entries': ['Read it.', 'Save DC 15.', {'type': 'table', 'colLabels': ['B'], 'rows': [['two']]}]}])
+        self.assertEqual(result['item_count'], 1)
+        self.assertEqual(html.count('Read it.'), 1)
+        for text in ('Save DC 13.', 'Save DC 15.', 'one', 'two'):
+            self.assertIn(text, html)
+        self.assertEqual(html.count('<table'), 2)                    # diverging tables: each kept
+
+    def test_variants_laid_out_differently_are_separate_cards_and_a_lone_variant_keeps_its_name(self):
+        result, html = self.generate([
+            {'name': 'Test Scroll (Cantrip)', 'entries': ['Read it.']},
+            {'name': 'Test Scroll (Level 1)', 'entries': ['Read it.', {'type': 'entries', 'name': 'Copying', 'entries': ['Copy it.']}]},
+            {'name': 'Test Scroll (Level 2)', 'entries': ['Read it.', {'type': 'entries', 'name': 'Copying', 'entries': ['Copy it.']}]},
+            {'name': 'Fire Test Wand', 'entries': ['Burns.']}])
+        self.assertEqual(result['item_count'], 3)
+        self.assertIn('Test Scroll (Cantrip)', html); self.assertIn('Test Scroll (Level 1 or Level 2)', html)
+        self.assertIn('Fire Test Wand', html); self.assertNotIn('Fire or Fire', html)
+
+    def test_a_family_card_gains_what_its_variants_say_differently(self):
+        result, html = self.generate([
+            {'name': 'Test Orb', 'entries': ['An orb explodes.']},
+            {'name': 'Test Orb of Fire', 'entries': ['An orb explodes.', {'type': 'entries', 'name': 'Fire Orb', 'entries': ['It burns.']}]},
+            {'name': 'Test Orb of Cold', 'entries': ['An orb explodes.', {'type': 'entries', 'name': 'Cold Orb', 'entries': ['It freezes.']}]}])
+        self.assertEqual(result['item_count'], 1)
+        self.assertEqual(html.count('An orb explodes.'), 1)
+        self.assertIn('It burns.', html); self.assertIn('It freezes.', html)
+
+    def test_an_item_only_named_like_a_variant_keeps_its_own_card(self):
+        # Javelin of Lightning beside the plain Javelin: same pattern of name, no text in common. It used to be
+        # dropped behind the base item's card; now nothing is lost.
         result,html=self.generate([{'name':name,'entries':[text]} for name,text in [('Test Shield','Base rules.'),('Fire Test Shield','Element rules.')]])
-        self.assertEqual(result['item_count'],1);self.assertIn('Base rules.',html)
+        self.assertEqual(result['item_count'],2);self.assertIn('Base rules.',html);self.assertIn('Element rules.',html)
+
+    def test_a_family_card_takes_only_variants_that_share_its_text(self):
+        result,html=self.generate({'itemGroup':[{'name':'Test Belt','items':['Fire Test Belt','Cold Test Belt'],'entries':['Belt rules.']}],
+                                   'item':[{'name':'Fire Test Belt','entries':['Belt rules.','Fire strength.']},
+                                           {'name':'Cold Test Belt','entries':['Cold strength.']}]},root=None)
+        # Fire repeats the family's rule: its card gains Fire's own text. Cold shares nothing: its own card.
+        self.assertEqual(result['item_count'],2)
+        self.assertEqual(html.count('Belt rules.'),1)
+        for text in ('Fire strength.','Cold strength.'):self.assertIn(text,html)
 
     def test_enspelled_exception_remains_unchanged(self):
         result,_=self.generate([{'name':f'Enspelled Test Armor +{n}','entries':[f'Spell level {n}.']} for n in (1,2,3)])
@@ -97,16 +151,31 @@ class GroupingContractTest(unittest.TestCase):
         self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'c7151e633216a733907e43d5dd916ffdb1da14e9751b0d3339a8239d68c5d07b')
 
     def test_engine_is_frozen_outside_item_grouping(self):
+        # Changed on 2026-12-01 (asked for by the user): a card repeating another's title is dropped only when it
+        # also says the same, so two different records sharing a name (Gnome (Deep)) both keep their cards.
+        # Then (asked for by the user): a card of several rarities is split diagonally between their colours
+        # (the deck's script stacks a copy per rarity, each masked to its band; pdf_draw.js draws the same), and a family card that is an item group
+        # takes its items only when every item it lists is one of its variants.
+        # Changed on 2026-12-01 (asked for by the user): the card loop reports how many items it has planned
+        # (PROGRESS, every 20 items) for the workbench's generation countdown. Reporting only: the SRD proof
+        # printed every page as before (214/214 identical to desktop).
+        # Changed on 2026-12-01 (asked for by the user): the card loop also counts each card under a coarse group
+        # (deck_group: rarity, creature type, spell level, type line) for the workbench's deck summary. Counting only.
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'c4aad1ccba4e5d275ad40029b94a2faa2a1ae1d1155ec5c24db78f4d6d20431a')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'a88a474872e78b7d288132ebe6b36ef87f8240b802ad1506464de86fab75555b')
 
     def test_card_assembly_is_frozen(self):
+        # Changed on 2026-12-01 (asked for by the user): the card loop reports how many items it has planned
+        # (PROGRESS, every 20 items) for the workbench's generation countdown. Reporting only: the SRD proof
+        # printed every page as before (214/214 identical to desktop).
+        # Changed on 2026-12-01 (asked for by the user): the card loop also counts each card under a coarse group
+        # (deck_group: rarity, creature type, spell level, type line) for the workbench's deck summary. Counting only.
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    final_condensed_items = []\n')
         end=text.index('    html_content = [',start)
-        self.assertEqual(hashlib.sha256(text[start:end].encode()).hexdigest(),'48dc2147bd26f228fd0c959d2d6b62f3d2d73c7acbe38793452022a5ca91f663')
+        self.assertEqual(hashlib.sha256(text[start:end].encode()).hexdigest(),'b3f380ad8fc9da208bff06b3030ddad44ff0c87065729abc3ff9e70de57c282d')
 
     def test_no_item_is_laid_out_by_name(self):
         # The planner made the one hand-placed card (an AU item's columns) unnecessary.

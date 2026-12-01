@@ -2,7 +2,7 @@
   const config=window.DECK_VIEWER,$=id=>document.getElementById(id),holders=[],near=new Set();let exporting=false;
   if(config.pdfExport===false)$('viewer-export').hidden=true;
   $('deck-title').textContent=config.kind==='Backs'?'Card backs':'Your deck';$('sheet-count').textContent=`${config.sheet_count} ${config.sheet_count===1?'sheet':'sheets'} · Letter paper`;$('sheet-total').textContent=`/ ${config.sheet_count}`;$('jump-sheet').max=config.sheet_count;
-  function scale(){const value=$('viewer-zoom').value==='1'?1:Math.min(1,(document.documentElement.clientWidth-28)/856);document.documentElement.style.setProperty('--sheet-width',(856*value)+'px');document.documentElement.style.setProperty('--sheet-height',(1096*value)+'px');document.documentElement.style.setProperty('--sheet-scale',value);}
+  function scale(){const value=$('viewer-zoom').value==='1'?1:Math.min(1,(document.documentElement.clientWidth-28)/856);document.documentElement.style.setProperty('--sheet-width',(856*value)+'px');document.documentElement.style.setProperty('--sheet-height',(1096*value)+'px');document.documentElement.style.setProperty('--sheet-scale',value);document.documentElement.style.setProperty('--toolbar-space',(document.querySelector('.viewer-toolbar').offsetHeight+12)+'px');}
   function sync(){
     const center=innerHeight/2;
     const wanted=[...near].sort((a,b)=>Math.abs(holders[a].getBoundingClientRect().top-center)-Math.abs(holders[b].getBoundingClientRect().top-center)).slice(0,4);
@@ -11,7 +11,9 @@
       if(wanted.includes(index)&&!existing){const frame=document.createElement('iframe');frame.className='sheet-frame';frame.title=`Sheet ${index+1}`;frame.tabIndex=-1;frame.addEventListener('load',()=>surface.classList.add('loaded'));frame.src=config.files[index];surface.append(frame);}
       else if(!wanted.includes(index)&&existing){existing.remove();surface.classList.remove('loaded');}
     });
-    const visible=wanted.find(index=>{const r=holders[index].getBoundingClientRect();return r.bottom>130&&r.top<innerHeight;});
+    // The sheet that fills most of the screen below the toolbar.
+    const top=document.querySelector('.viewer-toolbar').getBoundingClientRect().bottom,seen=index=>{const r=holders[index].getBoundingClientRect();return Math.min(r.bottom,innerHeight)-Math.max(r.top,top);};
+    const visible=wanted.filter(index=>seen(index)>0).sort((a,b)=>seen(b)-seen(a))[0];
     if(visible!==undefined&&document.activeElement!==$('jump-sheet'))$('jump-sheet').value=visible+1;
   }
   const observer=new IntersectionObserver(entries=>{entries.forEach(entry=>{const i=Number(entry.target.dataset.sheet);entry.isIntersecting?near.add(i):near.delete(i);});sync();},{rootMargin:'90% 0px'});
@@ -20,8 +22,57 @@
     const label=document.createElement('div');label.className='sheet-label';label.textContent=`SHEET ${index+1}`;
     const surface=document.createElement('div');surface.className='sheet-surface';holder.append(label,surface);$('sheets').append(holder);holders.push(holder);observer.observe(holder);
   }
+  // A link to #sheet-N (the workbench's category rows) opens at that sheet.
+  function opening(){const match=/^#sheet-(\d+)$/.exec(location.hash);if(match&&holders.length)holders[Math.max(1,Math.min(holders.length,Number(match[1])))-1].scrollIntoView({block:'start'});}
+  window.addEventListener('hashchange',opening);
+  // Find cards by anything they say (the app's server looks through the deck's text, /deck-search): every
+  // match in deck order, the current one framed on its sheet and the words marked on it.
+  let matches=[],words=[],current=-1,mark=null,lit=null,searchTimer=0,shown=0,searched='';
+  if(config.search)$('viewer-find').hidden=false;
+  function clearMark(){if(mark){mark.remove();mark=null;}try{lit?.CSS?.highlights?.delete('deck-find');}catch(e){}lit=null;}
+  function counter(){$('find-count').textContent=!$('find-card').value.trim()?'':matches.length?`${current+1} / ${matches.length}`:'No match';$('find-prev').disabled=$('find-next').disabled=matches.length<1;}
+  function frameOf(sheet){const frame=holders[sheet].querySelector('.sheet-surface.loaded iframe');return frame&&frame.contentDocument&&frame.contentDocument.readyState==='complete'?frame:null;}
+  function markWords(frame,slot){
+    // The searched words on the card (and on the copies that colour a card of several rarities), without changing its text.
+    const view=frame.contentWindow,doc=frame.contentDocument;if(!view.CSS?.highlights||!view.Highlight)return;
+    if(!doc.getElementById('deck-find-style')){const style=doc.createElement('style');style.id='deck-find-style';style.textContent='::highlight(deck-find){background-color:#ffd54a;color:#111}';doc.head.append(style);}
+    const ranges=[],walker=doc.createTreeWalker(slot,NodeFilter.SHOW_TEXT);
+    for(let node=walker.nextNode();node;node=walker.nextNode()){
+      const text=node.nodeValue.toLowerCase();
+      for(const word of words)for(let at=text.indexOf(word);at>=0;at=text.indexOf(word,at+word.length)){const range=doc.createRange();range.setStart(node,at);range.setEnd(node,at+word.length);ranges.push(range);}
+    }
+    view.CSS.highlights.set('deck-find',new view.Highlight(...ranges));lit=view;
+  }
+  function frameMatch(index,tries){
+    if(index!==current)return;
+    const match=matches[index],frame=frameOf(match[0]);
+    if(!frame){if(tries<100)setTimeout(()=>frameMatch(index,tries+1),100);return;}
+    const card=frame.contentDocument.querySelectorAll('.card:not(.stripe-copy)')[match[1]];if(!card)return;
+    const r=card.getBoundingClientRect(),surface=holders[match[0]].querySelector('.sheet-surface');clearMark();
+    mark=document.createElement('div');mark.className='find-mark';
+    Object.assign(mark.style,{left:r.left/8.56+'%',top:r.top/10.96+'%',width:r.width/8.56+'%',height:r.height/10.96+'%'});
+    surface.append(mark);try{markWords(frame,card.parentElement);}catch(e){}mark.scrollIntoView({block:'center'});
+  }
+  function show(index){
+    if(!matches.length)return;current=(index+matches.length)%matches.length;counter();clearMark();
+    holders[matches[current][0]].scrollIntoView({block:'start'});setTimeout(()=>frameMatch(current,0),50);
+  }
+  async function search(){
+    const query=$('find-card').value.trim().toLowerCase(),ask=++shown;
+    if(!query){matches=[];current=-1;searched='';clearMark();counter();return;}
+    $('find-count').textContent='Searching…';
+    let found=[];
+    try{const response=await fetch('/deck-search?kind='+encodeURIComponent(config.kind)+'&q='+encodeURIComponent(query));if(response.ok)found=(await response.json()).matches||[];}catch(e){}
+    if(ask!==shown)return;
+    searched=query;words=query.split(/\s+/).filter(Boolean);matches=found;current=-1;if(matches.length)show(0);else{clearMark();counter();}
+  }
+  $('find-card').addEventListener('focus',()=>fetch('/deck-search?kind='+encodeURIComponent(config.kind)+'&q=').catch(()=>{}),{once:true});
+  $('find-card').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(search,350);});
+  $('find-card').addEventListener('keydown',event=>{if(event.key!=='Enter')return;event.preventDefault();clearTimeout(searchTimer);
+    if(matches.length&&$('find-card').value.trim().toLowerCase()===searched)show(current+(event.shiftKey?-1:1));else search();});
+  $('find-prev').addEventListener('click',()=>show(current-1));$('find-next').addEventListener('click',()=>show(current+1));
   $('jump-sheet').addEventListener('change',()=>{const value=Math.max(1,Math.min(config.sheet_count,Number($('jump-sheet').value)||1));$('jump-sheet').value=value;holders[value-1].scrollIntoView({block:'start'});});
-  $('viewer-zoom').addEventListener('change',()=>{scale();sync();});window.addEventListener('resize',()=>{scale();sync();});scale();
+  $('viewer-zoom').addEventListener('change',()=>{scale();sync();});window.addEventListener('resize',()=>{scale();sync();});scale();opening();
   $('viewer-export').addEventListener('click',async()=>{
     if(exporting)return;exporting=true;$('viewer-export').disabled=true;$('viewer-status').textContent='Preparing your complete PDF…';
     try{

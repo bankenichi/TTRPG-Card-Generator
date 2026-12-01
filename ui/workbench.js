@@ -40,6 +40,29 @@
   function persist() {
     try { localStorage.setItem(storageKey,JSON.stringify(state)); } catch (_) {}
   }
+  // The deck by category: cards, sheets and a link to its first sheet; its groups (rarity, creature type,
+  // spell level or type) open under it. Every card type is kept, folded away, below.
+  function renderCategories(result){
+    const list=$('result-categories'),types=Object.entries(result.type_counts||{}).sort((a,b)=>b[1]-a[1]);list.replaceChildren();
+    for(const category of result.categories||[]){
+      const row=element('div','category-result'),details=element('details'),summary=element('summary');
+      const last=category.first_sheet+category.sheets-1;
+      summary.append(element('strong','',category.name),element('span','',`${category.cards.toLocaleString()} ${category.cards===1?'card':'cards'}`),
+        element('span','',category.sheets===1?`Sheet ${category.first_sheet}`:`Sheets ${category.first_sheet}–${last}`));
+      details.append(summary);
+      const groups=element('ul','category-groups'),most=Math.max(1,...category.groups.map(g=>g[1]));
+      for(const [name,count] of category.groups){
+        const item=element('li'),bar=element('span','bar'),fill=element('i');fill.style.width=`${Math.max(2,100*count/most)}%`;bar.append(fill);
+        item.append(element('span','',name),bar,element('b','',count.toLocaleString()));groups.append(item);
+      }
+      if(category.groups.length>1)details.append(groups);else{summary.classList.add('single');summary.addEventListener('click',event=>event.preventDefault());}
+      const open=element('a','category-open','Open ›');open.href=`${result.preview}#sheet-${category.first_sheet}`;open.target='_blank';open.rel='noopener';
+      open.setAttribute('aria-label',`Open ${category.name} at sheet ${category.first_sheet}`);
+      row.append(details,open);list.append(row);
+    }
+    $('result-types').replaceChildren(...types.map(([name,count])=>element('span','',`${name} · ${count.toLocaleString()}`)));
+    $('result-types-summary').textContent=`Every card type (${types.length})`;$('result-types-all').hidden=!types.length;$('result-types-all').open=false;
+  }
   function element(tag, className, text) {
     const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;
   }
@@ -59,6 +82,39 @@
   }
   function reveal(id) {
     $(id).scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'nearest'});
+  }
+  // Countdowns on the floating note, at no cost to the device. A deck is predicted as this device's average seconds
+  // per entry times the entries the deck asks for (the catalog counts each category's; a filter keeps its share of
+  // the values); a PDF as its average seconds per sheet times the deck's sheets. Each run updates the average, so a
+  // full library is foreseen at its own size, not at the size of the last deck. Only a device's first run, with
+  // nothing to go by, follows the progress it reports. Kept in this browser's storage only.
+  const timingKey='ttrpg.timing.v2';
+  function timing(){try{return JSON.parse(localStorage.getItem(timingKey)||'null')||{};}catch(_){return {};}}
+  function keepTiming(value){try{localStorage.setItem(timingKey,JSON.stringify(value));}catch(_){}}
+  function learn(name,value){if(!(value>0)||!isFinite(value))return;const saved=timing();keepTiming({...saved,[name]:saved[name]?(saved[name]+value)/2:value});}
+  function expectedEntries(payload){
+    let total=0;
+    for(const dataset of payload.datasets||[]){
+      const data=catalog[dataset.name]||{};let share=1;
+      for(const [key,values] of Object.entries(dataset.filters||{})){const all=data.filters?.[key]||[];if(all.length&&values.length)share*=values.length/all.length;}
+      total+=(data.count||0)*share;
+    }
+    return total;
+  }
+  // Seconds left: the prediction, counted down steadily; or, with nothing to go by, the pace of the progress reported
+  // (from the first report: it comes late, loading and starting the printers, and the rest goes faster).
+  function estimator(predicted) {
+    let first = null;
+    return (fraction, elapsed) => {
+      if (predicted) return predicted - elapsed;
+      if (fraction > 0 && first === null) first = {fraction, elapsed};
+      return first && fraction > first.fraction && fraction >= 0.1 ? (1 - fraction) * (elapsed - first.elapsed) / (fraction - first.fraction) : null;
+    };
+  }
+  function timeLeft(seconds) {
+    if(seconds<1.5)return 'almost done';
+    const s=seconds<30?Math.ceil(seconds):Math.round(seconds/5)*5;
+    return s<60?`about ${s} s left`:`about ${Math.floor(s/60)} min${s%60?` ${s%60} s`:''} left`;
   }
   function selectCategory(name,include) {
     state.selected=include?[...new Set([...state.selected,name])]:state.selected.filter(n=>n!==name);
@@ -195,7 +251,20 @@
     const payload=buildPayload(kind);if(kind==='Cards'&&!payload.datasets.length){setStatus('Select at least one content category.');return;}
     if(kind==='Cards')generatedSignature=null;
     generating=true;renderSummary();setStatus(kind==='Cards'?'Generating your deck…':'Generating card backs…',false,true);
-    activity(kind==='Cards'?'Generating your deck…':'Generating card backs…',{busy:true});
+    const label=kind==='Cards'?'Generating your deck…':'Generating card backs…',started=performance.now();
+    const entries=expectedEntries(payload),perEntry=timing().secondsPerEntry,predicted=kind==='Cards'&&perEntry&&entries?perEntry*entries:null;
+    // The server reports how far the deck has got (GET /generate-status: share done, seconds so far); the
+    // note shows the time left at that rate. Until the first report, this device's last time for the same
+    // deck, if any, else the seconds so far. One small request a second, never two at once.
+    let live=null,asking=false;const estimate=estimator(predicted);
+    const ask=async()=>{if(asking||kind!=='Cards')return;asking=true;try{const answer=await (await fetch('/generate-status')).json();
+      if(answer.state==='generating')live={fraction:answer.fraction,elapsed:answer.elapsed,at:performance.now()};}catch(_){}finally{asking=false;}};
+    const tick=()=>{
+      const elapsed=(performance.now()-started)/1000;
+      const left=estimate(live?live.fraction:0,live?live.elapsed+(performance.now()-live.at)/1000:elapsed);
+      activity(left===null?`${label} ${Math.floor(elapsed)} s`:`${label} ${timeLeft(left)}`,{busy:true});ask();
+    };
+    tick();const ticker=setInterval(tick,1000);
     $(kind==='Cards'?'result-panel':'backs-panel').hidden=true;
     try {
       const result=await post(kind==='Cards'?'/generate':'/generate_backs',payload);
@@ -205,13 +274,13 @@
         $('result-panel').hidden=false;$('result-title').textContent=`${result.card_count.toLocaleString()} cards, ready to deal.`;
         $('result-detail').textContent=`${result.item_count.toLocaleString()} entries · ${result.sheet_count.toLocaleString()} sheets · Letter paper`;
         $('preview-link').href=result.preview;$('summary-open').href=result.preview;$('result-types').replaceChildren();
-        generatedSignature=JSON.stringify(payload);
+        generatedSignature=JSON.stringify(payload);clearInterval(ticker);if(entries)learn('secondsPerEntry',(performance.now()-started)/1000/entries);
         activity(`${result.card_count.toLocaleString()} cards ready · ${result.sheet_count.toLocaleString()} sheets`,{timeout:5000});
-        Object.entries(result.type_counts||{}).sort((a,b)=>b[1]-a[1]).forEach(([name,count])=>$('result-types').append(element('span','',`${name} · ${count}`)));
+        renderCategories(result);
       }
       setStatus(kind==='Backs'?'Card backs are ready to preview or export.':'Your deck is ready. Preview it or save a complete PDF.');
       reveal(kind==='Backs'?'backs-panel':'result-panel');
-    } catch(error){setStatus(error.message,true);activity(error.message,{error:true,timeout:7000});}finally{generating=false;renderSummary();}
+    } catch(error){clearInterval(ticker);setStatus(error.message,true);activity(error.message,{error:true,timeout:7000});}finally{clearInterval(ticker);generating=false;renderSummary();}
   }
   async function exportPdf(kind) {
     if(exporting){setStatus('A PDF export is already in progress.');return;}
@@ -219,7 +288,7 @@
     $('export-cards').disabled=true;$('export-backs').disabled=true;$('summary-export').disabled=true;
     activity('Preparing your PDF…',{busy:true});reveal('export-panel');
     try {
-      const job=await post('/export-pdf',{kind});
+      const job=await post('/export-pdf',{kind}),started=performance.now(),perSheet=timing().secondsPerSheet;let estimate=null;
       if(config.platform==='android'&&window.AndroidUI?.beginExport)window.AndroidUI.beginExport(job.id);
       let result;
       do {
@@ -230,8 +299,11 @@
         $('export-progress-label').textContent=total?`${complete} / ${total} pages`:'';
         if(total){$('export-progress').max=total;$('export-progress').value=complete;}
         $('export-heading').textContent=result.phase==='assembling'?'Finishing your PDF':'Creating your PDF';
-        activity(result.phase==='assembling'?'Finishing your PDF…':total?`Exporting PDF… ${complete} / ${total} pages`:'Preparing your PDF…',{busy:true});
+        if(total&&!estimate)estimate=estimator(perSheet?total*perSheet:null);
+        const elapsed=(performance.now()-started)/1000,left=estimate?estimate(complete/total,elapsed):null;
+        activity(result.phase==='assembling'?'Finishing your PDF…':total?`Exporting PDF… ${complete} / ${total} pages${left===null?'':' · '+timeLeft(left)}`:'Preparing your PDF…',{busy:true});
       } while(result.state!=='complete');
+      if(result.total_sheets)learn('secondsPerSheet',(performance.now()-started)/1000/result.total_sheets);
       pdfResult=result;$('export-heading').textContent='Your PDF is ready.';$('export-message').textContent=`One complete PDF · ${(result.bytes/1000000).toFixed(1)} MB · Print at 100% on Letter paper.`;
       $('pdf-download').href=result.download;$('pdf-download').download=result.download.split('/').pop();$('pdf-download').hidden=false;
       $('pdf-share').hidden=!(config.platform==='android'&&window.AndroidUI?.sharePdf);
@@ -253,7 +325,7 @@
   $('export-cards').addEventListener('click',()=>exportPdf('Cards'));$('summary-export').addEventListener('click',()=>exportPdf('Cards'));
   $('select-all').addEventListener('click',()=>{const all=names.every(name=>state.selected.includes(name));state.selected=all?[]:[...names];persist();renderLibrary();renderFilters();renderSummary();});
  $('export-backs').addEventListener('click',()=>exportPdf('Backs'));
-  window.WorkbenchTools={buildPayload,getSelection:()=>JSON.parse(JSON.stringify(state))};
+  window.WorkbenchTools={buildPayload,getSelection:()=>JSON.parse(JSON.stringify(state)),timeLeft,estimator,expectedEntries,learn,timing};
   if(config.platform==='android')document.querySelectorAll('a[target="_blank"]').forEach(link=>link.removeAttribute('target'));
   if(config.pdfExport===false){$('export-cards').hidden=true;$('export-backs').hidden=true;}
   renderLibrary();renderFilters();renderAppearance();renderSummary();

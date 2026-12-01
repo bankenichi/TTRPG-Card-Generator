@@ -848,6 +848,7 @@ def _deck_head():
             .icon.drawn > svg, .header-divider.drawn > svg {{ display: block; width: 100%; height: 100%; color: var(--primary); }}
             .card.drawn-watermark::after {{ content: none; }}
             .card > svg.watermark {{ position: absolute; top: 50%; left: 50%; width: 75%; height: 75%; transform: translate(-50%, -50%); color: var(--primary); z-index: 0; opacity: 0.25; pointer-events: none; }}
+            .card.stripe-copy {{ position: absolute; margin: 0; pointer-events: none; z-index: 2; }}
             .card-footer {{ display: flex; flex-direction: column; margin-top: auto; padding-top: 6px; color: var(--primary); font-size: 8px; font-weight: bold; z-index: 1; border-top: 1px solid transparent; }}
         </style>
     </head><body>"""
@@ -1063,8 +1064,55 @@ def _deck_script():
                     while (job.tables.length && job.isOverflowing() && ++step < count) { job.tables.forEach(releaseColumns); job.applySize(VALID_SIZES[step]); job.tables.forEach(setColumns); }
                 }
                 jobs.forEach(job => { if (job.isLandscape) job.card.style.removeProperty('transform'); });
+                // A card split between rarities (--stripe-colours): a copy of it per further rarity, in that colour, stacked on it, and
+                // each clipped to its diagonal band (where x/w + y/h falls in its share of 0..2), so everything in the rarity's colour
+                // changes colour where a band does. The copies are hidden from assistive technology; pdf_draw.js draws from them.
+                document.querySelectorAll('.card.stripe-copy').forEach(copy => copy.remove());
+                for (const card of document.querySelectorAll('.card')) {
+                    const colours = getComputedStyle(card).getPropertyValue('--stripe-colours').split('|').map(c => c.trim()).filter(Boolean);
+                    if (colours.length < 2) continue;
+                    const n = colours.length, w = card.offsetWidth, h = card.offsetHeight;
+                    // The card whole; each copy from 1 px before its band to the far corner, over it. A copy's own parchment hides
+                    // all beneath it, so nothing shows twice, and every band edge lies over an opaque layer (no seam).
+                    // A mask with a hard stop (linear-gradient to bottom right: its 50% line runs corner to corner, so a band starts
+                    // at i/n of it), 1 px early. Chromium's clip-path edges left a light seam over the card beneath; a mask's don't.
+                    const band = i => { const stop = `calc(${100 * i / n}% - 1px)`;
+                        return `linear-gradient(to bottom right, transparent ${stop}, #000 ${stop})`; };
+                    card.style.setProperty('--primary', colours[0]); card.style.removeProperty('clip-path');
+                    for (let i = 1; i < n; i++) {
+                        const copy = card.cloneNode(true);
+                        copy.classList.add('stripe-copy'); copy.setAttribute('aria-hidden', 'true');
+                        copy.style.setProperty('--primary', colours[i]); copy.style.webkitMaskImage = copy.style.maskImage = band(i);
+                        copy.style.left = card.offsetLeft + 'px'; copy.style.top = card.offsetTop + 'px';
+                        card.parentElement.appendChild(copy);
+                    }
+                }
             };
         </script></body></html>""".replace('__MAX_BODY_SIZE__', str(card_layout.MAX_FONT))
+
+
+# Called with (items planned, items) every 20 items while a deck's cards are planned, when set
+# (generate_progress.task): the workbench's countdown. Reporting only; the cards don't change.
+PROGRESS = None
+
+
+def deck_group(item):
+    """The coarse group a card is counted under in the deck's summary: an item's rarity, a creature's
+    type, a spell's level, anything else its type line."""
+    kind = item.get('_data_type')
+    if kind in ('item', 'baseitem', 'magicvariant', 'itemGroup'):
+        rarity = str(item.get('rarity') or 'none').strip().lower()
+        return 'Mundane' if rarity == 'none' else rarity.title()
+    if kind == 'monster':
+        t = item.get('type')
+        if isinstance(t, dict):
+            t = t.get('type')
+        return str(t).title() if isinstance(t, str) and t else 'Other'
+    if kind == 'spell':
+        level = item.get('level')
+        if isinstance(level, int):
+            return 'Cantrip' if level == 0 else f'Level {level}'
+    return (item.get('meta_left') or '').strip() or str(kind or 'Other').capitalize()
 
 
 def generate_html(payload, output_html_path=None, document_only=False, items_slice=None):
@@ -1142,7 +1190,11 @@ def _generate_html(payload, output_html_path, document_only, items_slice):
         
         if group_key not in grouped_items: grouped_items[group_key] = {'variants': {}, 'base': None, 'variant_type': None}
         if variant_type:
-            grouped_items[group_key]['variants'][variant_key] = item
+            # Two printings of one variant (the 2014 Ring of Air Elemental Command and the 2024 Ring of
+            # Elemental Command (Air)): the preferred source's, as for same-named items above, not the last read.
+            held = grouped_items[group_key]['variants'].get(variant_key)
+            if held is None or get_source_priority(item.get('source', '')) < get_source_priority(held.get('source', '')):
+                grouped_items[group_key]['variants'][variant_key] = item
             if grouped_items[group_key]['variant_type'] is None: grouped_items[group_key]['variant_type'] = variant_type
         else: grouped_items[group_key]['base'] = item
         
@@ -1185,20 +1237,29 @@ def _generate_html(payload, output_html_path, document_only, items_slice):
                 ni = copy.deepcopy(variants[b_keys[0]])
                 ni['name'] = f"{extract_bonus_name(ni['name'])[0]}, {b_str}"
                 ni['entries'] = replace_bonus_text(ni['entries'], b_keys[0], b_str)
+                # One card for the family shows every variant's rarity and price, not the first's.
+                from variant_merge import combine_bonus_family
+                combine_bonus_family(ni, [variants[key] for key in b_keys])
                 condensed_items.append(ni)
-            elif v_type == 'level' and len(b_keys) > 1:
-                b_str = f"{b_keys[0]} \u2013 {b_keys[-1]}" if len(b_keys) > 2 else f"{b_keys[0]} or {b_keys[-1]}"
-                ni = copy.deepcopy(variants[b_keys[0]])
-                ni['name'] = f"{extract_bonus_name(ni['name'])[0]} ({b_str})"
-                condensed_items.append(ni)
-            elif v_type == 'element':
+            elif v_type in ('level', 'element'):
+                # Every variant's text is kept (variant_merge): what they say alike once, what differs for each.
+                from variant_merge import base_additions, belongs, combine_values, family_cards
                 if base_has_text and not entry_is_placeholder(base_item.get('entries', [])):
-                    pass 
+                    # The family's own card was added above; it gains what its variants say differently and
+                    # their rarities and prices. Items only named like a variant (Javelin of Lightning beside
+                    # the plain Javelin) are not the family's: each keeps its own card.
+                    # A group (an itemGroup listing its items) takes them only when every item it lists is one of these
+                    # variants: Belt of Giant Strength lists six belts and only Fire is named like a variant, so each belt
+                    # keeps its own card, as its siblings do.
+                    listed = {str(name).split('|')[0].strip().lower() for name in base_item.get('items') or []}
+                    whole = not listed or listed <= {str(item.get('name', '')).strip().lower() for item in variants.values()}
+                    members = {key: item for key, item in variants.items() if whole and belongs(base_item, item)}
+                    card = {**condensed_items[-1], 'entries': list(base_item.get('entries', [])) + base_additions(base_item, members)}
+                    combine_values(card, [base_item] + [members[key] for key in sorted(members)])
+                    condensed_items[-1] = card
+                    condensed_items.extend(variants[key] for key in b_keys if key not in members)
                 else:
-                    b_str = ", ".join(b_keys[:-1]) + f", or {b_keys[-1]}" if len(b_keys) > 2 else f"{b_keys[0]} or {b_keys[-1]}"
-                    ni = copy.deepcopy(variants[b_keys[0]])
-                    ni['name'] = f"{extract_variant_name(ni['name'])[0]} ({b_str.title()})"
-                    condensed_items.append(ni)
+                    condensed_items.extend(family_cards(variants, v_type, extract_variant_name(variants[b_keys[0]]['name'])[0]))
             else: condensed_items.extend(variants.values())
     
     seen_titles, final_list = set(), []
@@ -1216,8 +1277,11 @@ def _generate_html(payload, output_html_path, document_only, items_slice):
         if not txt_dummy and not has_table:
             continue
             
-        if unique_tk and unique_tk not in seen_titles and not entry_is_placeholder(item.get('entries', [])):
-            seen_titles.add(unique_tk)
+        # A card repeating another's title is dropped only when it says the same: two different records
+        # can share a name (the DMG's Gnome (Deep) and MTF's deep gnome), and each keeps its card (and source).
+        said = (unique_tk, rendered_dummy)
+        if unique_tk and said not in seen_titles and not entry_is_placeholder(item.get('entries', [])):
+            seen_titles.add(said)
             final_list.append(item)
             
     condensed_items = final_list
@@ -1262,9 +1326,14 @@ def _generate_html(payload, output_html_path, document_only, items_slice):
         k, n = items_slice
         condensed_items = condensed_items[len(condensed_items) * k // n:len(condensed_items) * (k + 1) // n]
     final_condensed_items = []
-    for item in condensed_items:
+    group_counts = {}
+    for index, item in enumerate(condensed_items):
+        if PROGRESS is not None and index % 20 == 0:
+            PROGRESS(index, len(condensed_items))
         flat_de = join_run_in_headings(flatten_entries(item.get('entries', [])))
         plan = card_layout.plan_item(item, flat_de, footer_rows(item))
+        group = deck_group(item)
+        group_counts[group] = group_counts.get(group, 0) + len(plan.cards)
         for idx, content in enumerate(plan.cards):
             # Each card replaces only top-level fields, and rendering reads the item without changing it:
             # a shallow copy is enough (the card's entries are the plan's, shared with the item already).
@@ -1298,6 +1367,14 @@ def _generate_html(payload, output_html_path, document_only, items_slice):
             rarity_badge = item.get('rarity_badge', '')
             pc = item.get('primary_color', '#1B5E20')
             bc = item.get('bg_color', '#F1F8E9')
+            # Several rarities (a merged family): the card is split diagonally between their colours, first at the top
+            # left, the middle band from corner to corner. The deck's script stacks a copy of the card per further rarity,
+            # in its colour, each clipped to its band; pdf_draw.js draws the same into the PDF.
+            stripes, stripe_style = item.get('stripe_colors') or [], ''
+            if len(stripes) > 1:
+                rgb = [tuple(int(colour[k:k + 2], 16) for k in (1, 3, 5)) for colour in stripes]
+                # The colours, in the style (the sanitizer allows no other attributes).
+                stripe_style = ' --stripe-colours: ' + '|'.join(f'rgb({r}, {g}, {b})' for r, g, b in rgb) + ';'
 
             page_str = f"p.{item.get('page', '')}" if item.get('page') else ""
             src_str = f"{item.get('source', 'UNK')} {page_str}".strip()
@@ -1365,7 +1442,7 @@ def _generate_html(payload, output_html_path, document_only, items_slice):
             
             card_slots.append(f"""
             <div class="card-slot">
-                <div class="card {oc}{' drawn-watermark' if watermark_svg else ''}" style="--primary: {pc}; --bg: {bc}; --icon-uri: url('{iur}'); --watermark-uri: url('{wur}'); --bg-uri: url('{bg_uri}'); --divider-uri: url('{div_uri}');">
+                <div class="card {oc}{' drawn-watermark' if watermark_svg else ''}{' striped' if stripe_style else ''}" style="--primary: {pc}; --bg: {bc}; --icon-uri: url('{iur}'); --watermark-uri: url('{wur}'); --bg-uri: url('{bg_uri}'); --divider-uri: url('{div_uri}');{stripe_style}">
                     <div class="header">
                         <div class="icon{' drawn' if icon_svg else ''}">{icon_svg}</div>
                         <div class="title-box">
@@ -1388,14 +1465,15 @@ def _generate_html(payload, output_html_path, document_only, items_slice):
     if items_slice is not None:
         # Only this slice's cards, rendered: deck_build joins every slice's in order (assemble_document).
         return {'card_slots': card_slots, 'card_count': len(condensed_items),
-                'item_count': unique_item_count, 'type_counts': type_counts}
+                'item_count': unique_item_count, 'type_counts': type_counts, 'group_counts': group_counts}
     html_content.extend(page_markup(card_slots))
     html_content.append(_deck_script())
     
     result = {
         "card_count": len(condensed_items),
         "item_count": unique_item_count,
-        "type_counts": type_counts
+        "type_counts": type_counts,
+        "group_counts": group_counts
     }
     if document_only:
         result['document'] = "\n".join(html_content)

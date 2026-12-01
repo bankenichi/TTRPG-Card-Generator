@@ -3,7 +3,7 @@ import sys
 import json
 import webbrowser
 from html import escape
-from http.server import SimpleHTTPRequestHandler, HTTPServer
+from http.server import SimpleHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 from local_http import LocalRequestHandler
 from deck_output import write_batches
@@ -143,6 +143,16 @@ def validate_assets(payload):
 class GeneratorRequestHandler(LocalRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == '/generate-status':
+            # Answered while /generate is still running (the server takes requests on threads).
+            import generate_progress
+            self.send_json(generate_progress.status())
+            return
+        if parsed.path == '/deck-search':
+            from deck_output import search_deck
+            query = parse_qs(parsed.query)
+            self.send_json({'matches': search_deck(SCRIPT_DIR, query.get('kind', ['Cards'])[0], query.get('q', [''])[0][:200])})
+            return
         if parsed.path == '/export-status':
             try:
                 self.send_json(export_status(parse_qs(parsed.query).get('id', [''])[0]))
@@ -274,7 +284,10 @@ class GeneratorRequestHandler(LocalRequestHandler):
 
 def serve_gui(port=8000):
     server_address = ('127.0.0.1', port)
-    httpd = HTTPServer(server_address, GeneratorRequestHandler)
+    # Threads, so the countdown's /generate-status is answered while a deck is generated
+    # (generate_progress allows one deck at a time).
+    httpd = ThreadingHTTPServer(server_address, GeneratorRequestHandler)
+    httpd.daemon_threads = True
     url = f'http://localhost:{port}/'
     print(f'Serving card generator UI at {url}')
     if os.environ.get("TTRPG_NO_BROWSER") != "1":
