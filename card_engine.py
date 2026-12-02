@@ -660,6 +660,10 @@ def entry_key(item):
     kind = item.get('_data_type')
     if kind == 'subclass':
         return f"{name}|subclass|{str(item.get('className', '')).lower().strip()}"
+    if kind == 'card':
+        # A deck's card belongs to its deck: Balance is a card of the Deck of Many Things, of the Deck of Many More
+        # Things and of the Deck of Several Things, and each deck needs its own.
+        return f"{name}|card|{str(item.get('set', '')).lower().strip()}"
     if kind == 'class':
         # A reskin (World of Warcraft's Druid of the 2024 Druid) is a class of its own beside the one it reskins.
         if item.get('reskinOf'):
@@ -1252,7 +1256,7 @@ def prepare_items(payload):
         group_key = f"{origin_file}_{base_key}"
         if item.get('_data_type') in non_item_types:
             group_key = (origin_file, item['_data_type'], base_key)
-            if item['_data_type'] in ('class', 'subclass'):     # as entry_key tells them apart
+            if item['_data_type'] in ('class', 'subclass', 'card'):     # as entry_key tells them apart
                 group_key = (origin_file, item['_data_type'], entry_key(item))
         
         if group_key not in grouped_items: grouped_items[group_key] = {'variants': {}, 'base': None, 'variant_type': None}
@@ -1339,7 +1343,7 @@ def prepare_items(payload):
     for item in condensed_items:
         # A subclass's title is its class's too: World of Warcraft's Priest takes the Cleric's Life Domain word for
         # word, and the Priest's card is kept beside the Cleric's.
-        tk = entry_key(item) if item.get('_data_type') in ('class', 'subclass') else str(item.get('name', '')).strip().lower()
+        tk = entry_key(item) if item.get('_data_type') in ('class', 'subclass', 'card') else str(item.get('name', '')).strip().lower()
         origin_file = item.get('_origin_file', '')
         unique_tk = f"{origin_file}_{tk}"
         
