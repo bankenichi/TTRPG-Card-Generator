@@ -173,10 +173,12 @@ class GroupingContractTest(unittest.TestCase):
         # that name). On the full library every other card is byte for byte as before; the changes are the WoW cards,
         # 35 copied monsters that printed nearly empty and now print in full, and Knowledge Domain (PSA) gaining the
         # features it borrows (output/wow-classes/titles.py).
+        # Changed on 2026-12-01 (asked for by the user): a deck's card belongs to its deck (entry_key), since several decks
+        # share card names (Balance, Comet, Donjon); every other category of the full library is byte for byte as before.
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'4c0c2c0b092b83d7cbf2c15827d0eb8446091a645cd7293b49035d3ee57a5d7c')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'2d4847840fcd61ad65abb60728268e2f3aff91a82020d79805a3ebcc92f9b380')
 
     def test_card_assembly_is_frozen(self):
         # Changed on 2026-12-01 (asked for by the user): the card loop reports how many items it has planned
