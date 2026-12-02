@@ -8,9 +8,17 @@
     const wanted=[...near].sort((a,b)=>Math.abs(holders[a].getBoundingClientRect().top-center)-Math.abs(holders[b].getBoundingClientRect().top-center)).slice(0,4);
     holders.forEach((holder,index)=>{
       const surface=holder.querySelector('.sheet-surface'),existing=surface.querySelector('iframe');
-      if(wanted.includes(index)&&!existing){const frame=document.createElement('iframe');frame.className='sheet-frame';frame.title=`Sheet ${index+1}`;frame.tabIndex=-1;frame.addEventListener('load',()=>surface.classList.add('loaded'));frame.src=config.files[index];surface.append(frame);}
-      else if(!wanted.includes(index)&&existing){existing.remove();surface.classList.remove('loaded');}
+      if(!wanted.includes(index)&&existing){existing.remove();surface.classList.remove('loaded');}
     });
+    // One sheet loads at a time, the one most on screen first, then the nearest: each fits its cards with the whole
+    // device to itself, so the sheet being read shows sooner (four at once made it wait for the others). The next
+    // starts when the last is shown (reveal).
+    const bar=document.querySelector('.viewer-toolbar').getBoundingClientRect().bottom;
+    const onScreen=index=>{const r=holders[index].getBoundingClientRect();return Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,bar));};
+    const surfaceOf=index=>holders[index].querySelector('.sheet-surface');
+    const loading=wanted.some(index=>surfaceOf(index).querySelector('iframe')&&!surfaceOf(index).classList.contains('loaded'));
+    const next=wanted.filter(index=>!surfaceOf(index).querySelector('iframe')).sort((a,b)=>onScreen(b)-onScreen(a)||wanted.indexOf(a)-wanted.indexOf(b))[0];
+    if(!loading&&next!==undefined){const surface=surfaceOf(next),frame=document.createElement('iframe');frame.className='sheet-frame';frame.title=`Sheet ${next+1}`;frame.tabIndex=-1;frame.addEventListener('load',()=>reveal(frame,surface));frame.src=config.files[next];surface.append(frame);}
     // The sheet that fills most of the screen below the toolbar.
     const top=document.querySelector('.viewer-toolbar').getBoundingClientRect().bottom,seen=index=>{const r=holders[index].getBoundingClientRect();return Math.min(r.bottom,innerHeight)-Math.max(r.top,top);};
     const visible=wanted.filter(index=>seen(index)>0).sort((a,b)=>seen(b)-seen(a))[0];
@@ -19,6 +27,16 @@
     if(visible!==undefined){const r=holders[visible].getBoundingClientRect();place={sheet:visible,into:Math.max(0,Math.min(1,(top-r.top)/r.height))};}
   }
   let place=null;
+  // A sheet is shown once its cards are fitted: its script marks <html data-fitted> when done (before, the text showed at
+  // full size for a moment, then snapped to its size). A sheet written before it said so is shown as soon as it loads.
+  function reveal(frame,surface){
+    const show=()=>{if(!surface.classList.contains('loaded')){surface.classList.add('loaded');sync();}};let root=null;
+    try{const doc=frame.contentDocument;root=doc&&[...doc.scripts].some(s=>s.textContent.includes('dataset.fitted'))?doc.documentElement:null;}catch(e){}
+    if(!root||root.dataset.fitted){show();return;}
+    const watch=new MutationObserver(()=>{if(root.dataset.fitted){watch.disconnect();show();}});
+    watch.observe(root,{attributes:true,attributeFilter:['data-fitted']});
+    setTimeout(()=>{watch.disconnect();show();},15000);           // never left hidden
+  }
   // A turned phone or a resized window lays the sheets out at a new size: the reader stays at the same place.
   function keepPlace(){
     const held=place;scale();
