@@ -165,10 +165,18 @@ class GroupingContractTest(unittest.TestCase):
         # slice made from its share (slice_items), so Android's slices stop each reading the whole category; each entry
         # is rendered once for both text checks, and split items copy no entries that are replaced anyway. Every
         # full-library category is byte for byte as before, whole and sliced (output/slice-reads/exact.py).
+        # Changed on 2026-12-01 (asked for by the user) for the World of Warcraft classes (5etools v2.41): a class's or
+        # subclass's features are looked up by the class (and subclass) their reference names, not only its own (the
+        # Demon Hunter is built on the 2024 Ranger); a subclass is known by its class too and a class never collides with
+        # a subclass (entry_key: the Demon Hunter's subclass is named Demon Hunter); a reskin (reskinOf) is a class of
+        # its own; _copy takes an entry of the copy's own kind (the Ranger's Beast Master subclass, not the feature of
+        # that name). On the full library every other card is byte for byte as before; the changes are the WoW cards,
+        # 35 copied monsters that printed nearly empty and now print in full, and Knowledge Domain (PSA) gaining the
+        # features it borrows (output/wow-classes/titles.py).
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'bbae80b23a72b1050069e13c9d02f0718ad157070c5e4fd11c0d8c91bf33f77e')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'4c0c2c0b092b83d7cbf2c15827d0eb8446091a645cd7293b49035d3ee57a5d7c')
 
     def test_card_assembly_is_frozen(self):
         # Changed on 2026-12-01 (asked for by the user): the card loop reports how many items it has planned

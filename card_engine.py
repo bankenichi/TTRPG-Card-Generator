@@ -221,7 +221,14 @@ def resolve_copy(item, raw_dict, depth=0):
     
     target = None
     if cname:
-        target = raw_dict.get((cname, csource)) or raw_dict.get(cname)
+        # The copied entry is of the copy's own kind (and a subclass, of the class it names) when one is known.
+        kind = item.get('_data_type')
+        copied_class = str(copy_meta.get('className', '')).lower().strip() if isinstance(copy_meta, dict) else ''
+        if kind == 'subclass' and copied_class:
+            target = raw_dict.get((cname, csource, kind, copied_class))
+        if not target and kind:
+            target = raw_dict.get((cname, csource, kind))
+        target = target or raw_dict.get((cname, csource)) or raw_dict.get(cname)
     if not target and cabbr:
         for v in raw_dict.values():
             if not isinstance(v, dict): continue
@@ -645,6 +652,22 @@ class DatasetState:
         self.all_raw_global = []
 
 
+def entry_key(item):
+    """The name an entry is known by when the best source of each is kept. A subclass is known by its class's name
+    too, and a class is never the same entry as a subclass: World of Warcraft's Demon Hunter has a subclass named
+    Demon Hunter, and its Hunter one named Hunter, as the 2024 Ranger has. Any other entry, by its name."""
+    name = str(item.get('name', '')).lower().strip()
+    kind = item.get('_data_type')
+    if kind == 'subclass':
+        return f"{name}|subclass|{str(item.get('className', '')).lower().strip()}"
+    if kind == 'class':
+        # A reskin (World of Warcraft's Druid of the 2024 Druid) is a class of its own beside the one it reskins.
+        if item.get('reskinOf'):
+            return f"{name}|class|{str(item.get('source', '')).lower().strip()}"
+        return f"{name}|class"
+    return name
+
+
 def load_dataset_entries(ds_info, state):
     """(primary file, normalized entries) of one dataset request: the best source of each name, unfiltered.
 
@@ -714,6 +737,13 @@ def load_dataset_entries(ds_info, state):
         if 'name' in item:
             n, s = item['name'].lower().strip(), str(item.get('source', '')).lower().strip()
             state.raw_dict[(n, s)] = item; state.raw_dict[n] = item
+            # And by kind (a subclass, by its class too), for _copy: the 2024 Ranger has a subclass and a subclass
+            # feature both named Beast Master, and World of Warcraft's Hunter copies the subclass.
+            kind = item.get('_data_type')
+            if kind:
+                state.raw_dict[(n, s, kind)] = item
+                if kind == 'subclass':
+                    state.raw_dict[(n, s, kind, str(item.get('className', '')).lower().strip())] = item
 
     is_items_dataset = 'items' in os.path.basename(primary_file).lower()
     primary_raw_items = get_dataset_items(primary_file)
@@ -732,7 +762,7 @@ def load_dataset_entries(ds_info, state):
         if not norm_item: continue
 
         src = norm_item['source']
-        name_key = norm_item.get('name', '').lower().strip()
+        name_key = entry_key(norm_item)
         dtype = norm_item.get('_data_type', '')
         current_priority = get_source_priority(src)
 
@@ -1126,6 +1156,8 @@ def generate_html(payload, output_html_path=None, document_only=False, items_sli
         # What the planner measured is kept only while one category is made: a phone generating in
         # several processes, then exporting, has no memory to keep a library's measurements in.
         card_layout.clear_caches()
+        from parser_classes import clear_books
+        clear_books()
 
 
 def slice_items(prepared, k, n):
@@ -1187,7 +1219,7 @@ def prepare_items(payload):
     unique_items = {}
     for item in items:
         if not isinstance(item, dict): continue
-        name_key = item.get('name', '').lower().strip()
+        name_key = entry_key(item)
         source = item.get('source', '')
         origin_file = item.get('_origin_file', '')
         dedup_key = f"{origin_file}_{name_key}"
@@ -1220,6 +1252,8 @@ def prepare_items(payload):
         group_key = f"{origin_file}_{base_key}"
         if item.get('_data_type') in non_item_types:
             group_key = (origin_file, item['_data_type'], base_key)
+            if item['_data_type'] in ('class', 'subclass'):     # as entry_key tells them apart
+                group_key = (origin_file, item['_data_type'], entry_key(item))
         
         if group_key not in grouped_items: grouped_items[group_key] = {'variants': {}, 'base': None, 'variant_type': None}
         if variant_type:
@@ -1303,7 +1337,9 @@ def prepare_items(payload):
     
     seen_titles, final_list = set(), []
     for item in condensed_items:
-        tk = str(item.get('name', '')).strip().lower()
+        # A subclass's title is its class's too: World of Warcraft's Priest takes the Cleric's Life Domain word for
+        # word, and the Priest's card is kept beside the Cleric's.
+        tk = entry_key(item) if item.get('_data_type') in ('class', 'subclass') else str(item.get('name', '')).strip().lower()
         origin_file = item.get('_origin_file', '')
         unique_tk = f"{origin_file}_{tk}"
         
