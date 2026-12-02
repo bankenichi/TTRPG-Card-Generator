@@ -1115,28 +1115,61 @@ def deck_group(item):
     return (item.get('meta_left') or '').strip() or str(kind or 'Other').capitalize()
 
 
-def generate_html(payload, output_html_path=None, document_only=False, items_slice=None):
+def generate_html(payload, output_html_path=None, document_only=False, items_slice=None, prepared=None):
     """The deck for a request. With document_only the deck is returned as result['document']
-    and no file is written: deck_build merges a request's categories in memory."""
+    and no file is written: deck_build merges a request's categories in memory.
+    With items_slice (k, n) only slice k of n of its items is made, as card slots; `prepared`, given, is
+    that slice's items already (slice_items of prepare_items), so they are not read and prepared again."""
     try:
-        return _generate_html(payload, output_html_path, document_only, items_slice)
+        return _generate_html(payload, output_html_path, document_only, items_slice, prepared)
     finally:
         # What the planner measured is kept only while one category is made: a phone generating in
         # several processes, then exporting, has no memory to keep a library's measurements in.
         card_layout.clear_caches()
 
 
-def _generate_html(payload, output_html_path, document_only, items_slice):
+def slice_items(prepared, k, n):
+    """Slice k of n of prepare_items' items, by position: the slices together are exactly the items."""
+    items = prepared['items']
+    return dict(prepared, items=items[len(items) * k // n:len(items) * (k + 1) // n])
+
+
+def _rendered(entries):
+    return "".join(parse_entry_to_html(entry) for entry in entries)
+
+
+def _copy_with_entries(item, entries):
+    """copy.deepcopy(item) with `entries` as its entries: its own are not copied only to be replaced."""
+    copied = copy.deepcopy({key: (None if key == 'entries' else value) for key, value in item.items()})
+    copied['entries'] = entries
+    return copied
+
+
+def _generate_html(payload, output_html_path, document_only, items_slice, prepared):
     if output_html_path is None:
         output_html_path = "Custom_Deck_Cards.html"
 
     custom_assets = payload.get('customAssets', {})
     selected_assets = payload.get('selectedAssets', {})
-    
+    if prepared is None:
+        prepared = prepare_items(payload)
+        if prepared is None:
+            return {"card_count": 0}
+        if items_slice is not None:
+            prepared = slice_items(prepared, *items_slice)
+    condensed_items, unique_item_count, type_counts = prepared['items'], prepared['item_count'], prepared['type_counts']
+    return _build_deck(condensed_items, unique_item_count, type_counts, custom_assets, selected_assets,
+                       output_html_path, document_only, items_slice)
+
+
+def prepare_items(payload):
+    """What a request's cards are made from, the same for every slice: {'items': its items in deck order (read,
+    enriched, grouped, condensed and split, not yet planned into cards), 'item_count', 'type_counts'}; None
+    when it has none."""
     items = []
     state = DatasetState()
     datasets_req = payload.get('datasets', [])
-    if not datasets_req: return {"card_count": 0}
+    if not datasets_req: return None
 
     for ds_info in datasets_req:
         primary_file, entries = load_dataset_entries(ds_info, state)
@@ -1149,7 +1182,7 @@ def _generate_html(payload, output_html_path, document_only, items_slice):
     base_data_list, raw_dict, type_map = state.base_data_list, state.raw_dict, state.type_map
     prop_map, all_raw_global = state.prop_map, state.all_raw_global
 
-    if not items: return {"card_count": 0}
+    if not items: return None
 
     unique_items = {}
     for item in items:
@@ -1199,12 +1232,18 @@ def _generate_html(payload, output_html_path, document_only, items_slice):
         else: grouped_items[group_key]['base'] = item
         
     condensed_items = []
+    # Each base item's entries, flattened and rendered here, are what the title check below renders again
+    # when the item comes to it unchanged: kept by item, with the entries they were made from.
+    rendered = {}
     for group in grouped_items.values():
         base_item, variants, v_type = group['base'], group['variants'], group['variant_type']
         base_has_text = False
         if base_item:
-            b_flat = flatten_entries(base_item.get('entries', []))
-            b_txt = re.sub(r'<[^>]+>', '', "".join(parse_entry_to_html(e) for e in b_flat)).strip()
+            b_entries = base_item.get('entries', [])
+            b_flat = flatten_entries(b_entries)
+            b_html = _rendered(b_flat)
+            rendered[id(base_item)] = (base_item, b_entries, b_flat, b_html)
+            b_txt = re.sub(r'<[^>]+>', '', b_html).strip()
             if b_txt or any(isinstance(x, dict) and x.get('type') == 'table' for x in b_flat):
                 base_has_text = True
                 
@@ -1269,8 +1308,12 @@ def _generate_html(payload, output_html_path, document_only, items_slice):
         unique_tk = f"{origin_file}_{tk}"
         
         de = item.get('entries', [])
-        flat_de = flatten_entries(de)
-        rendered_dummy = "".join(parse_entry_to_html(entry) for entry in flat_de)
+        held = rendered.get(id(item))
+        if held is not None and held[0] is item and held[1] is de:
+            flat_de, rendered_dummy = held[2], held[3]
+        else:
+            flat_de = flatten_entries(de)
+            rendered_dummy = _rendered(flat_de)
         txt_dummy = re.sub(r'<[^>]+>', '', rendered_dummy).strip()
         has_table = any(isinstance(x, dict) and x.get('type') == 'table' for x in flat_de)
         
@@ -1293,22 +1336,17 @@ def _generate_html(payload, output_html_path, document_only, items_slice):
         for e in de:
             if isinstance(e, dict) and e.get('_standalone'):
                 if current_entries:
-                    it = copy.deepcopy(item)
-                    it['entries'] = current_entries
-                    expanded_items.append(it)
+                    expanded_items.append(_copy_with_entries(item, current_entries))
                     current_entries = []
                 
-                it_table = copy.deepcopy(item)
-                it_table['entries'] = [e]
+                it_table = _copy_with_entries(item, [e])
                 if e.get('_standalone_name'):
                     it_table['name'] = e['_standalone_name']
                 expanded_items.append(it_table)
             else:
                 current_entries.append(e)
         if current_entries:
-            it = copy.deepcopy(item)
-            it['entries'] = current_entries
-            expanded_items.append(it)
+            expanded_items.append(_copy_with_entries(item, current_entries))
 
     condensed_items = expanded_items
 
@@ -1319,12 +1357,12 @@ def _generate_html(payload, output_html_path, document_only, items_slice):
         if not t:
             t = str(item.get('_data_type', 'Unknown')).capitalize()
         type_counts[t] = type_counts.get(t, 0) + 1
+    return {'items': condensed_items, 'item_count': unique_item_count, 'type_counts': type_counts}
 
-    if items_slice is not None:
-        # One slice of the items of this category (k of n, by position). Every process computes the same
-        # list above, so the slices of all processes together are exactly the items.
-        k, n = items_slice
-        condensed_items = condensed_items[len(condensed_items) * k // n:len(condensed_items) * (k + 1) // n]
+
+def _build_deck(condensed_items, unique_item_count, type_counts, custom_assets, selected_assets,
+                output_html_path, document_only, items_slice):
+    """The cards of prepared items (a slice of them with items_slice: its card slots), planned and rendered."""
     final_condensed_items = []
     group_counts = {}
     for index, item in enumerate(condensed_items):
