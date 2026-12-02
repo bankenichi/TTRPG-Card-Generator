@@ -171,7 +171,8 @@ for _dt in ('deity', 'deities'):
 def enrich_deity(item, type_map=None):
     # 5. Overwrite the item with the fully merged, deduplicated "Super-Cache"
     name = item.get('name')
-    if name and name in MASTER_STATS:
+    # A deity printed in several books arrives consolidated (merge_rule.consolidate_deity): its fields and lore are its own.
+    if name and name in MASTER_STATS and not item.get('_consolidated'):
         item['pantheon'] = MASTER_STATS[name].get('_best_pantheon', item.get('pantheon', 'Unknown Pantheon'))
         
         for key, cache_obj in MASTER_STATS[name].items():

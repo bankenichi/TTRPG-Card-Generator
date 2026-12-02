@@ -74,6 +74,46 @@ class MergeRuleTest(unittest.TestCase):
             ('Bel', 'COA', None),                                      # the newer printing is a refit
             ('Demogorgon', 'HFTT', 'HFTT'), ('Demogorgon', 'MPMM', None)])   # another creature type
 
+    def test_a_deity_is_one_card_with_every_books_values_and_lore_marked_by_setting_and_book(self):
+        deities = {'deity': [
+            {'name': 'Kord', 'source': 'DMG', 'page': 10, 'pantheon': 'Dawn War', 'title': 'God of strength and storms', 'alignment': ['C', 'N']},
+            {'name': 'Kord', 'source': 'PHB', 'page': 295, 'pantheon': 'Greyhawk', 'title': 'God of athletics and sport', 'alignment': ['C', 'G'],
+             'symbol': 'Four spears and four maces radiating out from a central point'},
+            {'name': 'Kord', 'source': 'XDMG', 'page': 148, 'pantheon': 'Greyhawk', 'title': 'the Brawler',
+             'symbol': 'Four spears and four maces radiating from a central point'},          # a rewording: the newer stands
+            {'name': 'Kord', 'source': 'EGW', 'page': 23, 'pantheon': 'Exandria', 'title': 'the Storm Lord', 'alignment': ['C', 'N'],
+             'entries': ['Where thunder booms and conflict rises, prayers to the Storm Lord are shouted into the maelstrom.']},
+            {'name': 'Azuth', 'source': 'PHB', 'page': 294, 'pantheon': 'Forgotten Realms', 'title': 'God of wizards', 'alignment': ['L', 'N']},
+            {'name': 'Azuth', 'source': 'SCAG', 'page': 21, 'pantheon': 'Faerûnian', 'title': 'God of wizardry',
+             'entries': ['Few pay homage to Azuth aside from wizards.']},
+            {'name': 'Azuth', 'source': 'FRHoF', 'page': 101, 'pantheon': 'Faerûnian', 'title': 'God of wizardry',
+             'entries': ['Renowned as the right hand of Mystra, Azuth is a god of spells and spellcraft.']},
+        ]}
+        books = dict(BOOKS, book=BOOKS['book'] + [{'id': 'DMG', 'group': 'core', 'published': '2014-12-09'},
+                                                  {'id': 'XDMG', 'group': 'core', 'published': '2024-11-12'},
+                                                  {'id': 'EGW', 'group': 'setting', 'published': '2020-03-17'},
+                                                  {'id': 'SCAG', 'group': 'setting', 'published': '2015-11-03'},
+                                                  {'id': 'FRHoF', 'group': 'setting', 'published': '2025-11-11'}])
+        with tempfile.TemporaryDirectory() as folder:
+            for name, content in (('books.json', books), ('adventures.json', ADVENTURES), ('deities.json', deities)):
+                with open(os.path.join(folder, name), 'w', encoding='utf-8') as target:
+                    json.dump(content, target)
+            _, entries = card_engine.load_dataset_entries({'name': 'Deities', 'file': os.path.join(folder, 'deities.json')},
+                                                          card_engine.DatasetState())
+        cards = {entry['name']: entry for entry in entries}
+        self.assertEqual(sorted(cards), ['Azuth', 'Kord'])                  # one card each
+        kord = cards['Kord']
+        self.assertIn('the Storm Lord (Exandria, EGW p.23)', kord['title'][0])
+        self.assertIn('God of athletics and sport (Greyhawk, PHB p.295)', kord['title'][0])    # the 2014 title is kept
+        self.assertIn('C/G (Greyhawk, PHB p.295)', kord['alignment'][0])       # another setting's: no contradiction
+        self.assertIn('Four spears and four maces radiating from a central point', kord['symbol'][0])
+        self.assertNotIn('radiating out from', kord['symbol'][0])
+        self.assertEqual(kord['entries'][0]['name'], 'Exandria (EGW p.23)')
+        azuth = cards['Azuth']
+        self.assertEqual(azuth['pantheon'], 'Faerûnian')                     # the PHB's Forgotten Realms is Faerûnian
+        self.assertEqual([e['name'] for e in azuth['entries']], ['FRHoF p.101', 'SCAG p.21'])   # each book's own lore
+        self.assertIn('God of wizards (PHB p.294)', azuth['title'][0])
+
     def test_without_a_book_index_the_best_source_is_printed_as_before(self):
         names = [name for name, _, _ in self.load(MONSTERS, 'bestiary-x.json', books=False)]
         self.assertEqual(names, ['Altisaur', 'Bel', 'Demogorgon'])
