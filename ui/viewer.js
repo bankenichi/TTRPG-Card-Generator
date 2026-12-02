@@ -15,6 +15,16 @@
     const top=document.querySelector('.viewer-toolbar').getBoundingClientRect().bottom,seen=index=>{const r=holders[index].getBoundingClientRect();return Math.min(r.bottom,innerHeight)-Math.max(r.top,top);};
     const visible=wanted.filter(index=>seen(index)>0).sort((a,b)=>seen(b)-seen(a))[0];
     if(visible!==undefined&&document.activeElement!==$('jump-sheet'))$('jump-sheet').value=visible+1;
+    // Where the reader is: that sheet, and how far into it the toolbar's edge has come (kept through a resize).
+    if(visible!==undefined){const r=holders[visible].getBoundingClientRect();place={sheet:visible,into:Math.max(0,Math.min(1,(top-r.top)/r.height))};}
+  }
+  let place=null;
+  // A turned phone or a resized window lays the sheets out at a new size: the reader stays at the same place.
+  function keepPlace(){
+    const held=place;scale();
+    if(held){const holder=holders[held.sheet],top=document.querySelector('.viewer-toolbar').getBoundingClientRect().bottom,r=holder.getBoundingClientRect();
+      window.scrollTo(0,scrollY+r.top-top+held.into*r.height);}
+    sync();
   }
   const observer=new IntersectionObserver(entries=>{entries.forEach(entry=>{const i=Number(entry.target.dataset.sheet);entry.isIntersecting?near.add(i):near.delete(i);});sync();},{rootMargin:'90% 0px'});
   for(let index=0;index<config.files.length;index++){
@@ -72,7 +82,7 @@
     if(matches.length&&$('find-card').value.trim().toLowerCase()===searched)show(current+(event.shiftKey?-1:1));else search();});
   $('find-prev').addEventListener('click',()=>show(current-1));$('find-next').addEventListener('click',()=>show(current+1));
   $('jump-sheet').addEventListener('change',()=>{const value=Math.max(1,Math.min(config.sheet_count,Number($('jump-sheet').value)||1));$('jump-sheet').value=value;holders[value-1].scrollIntoView({block:'start'});});
-  $('viewer-zoom').addEventListener('change',()=>{scale();sync();});window.addEventListener('resize',()=>{scale();sync();});scale();opening();
+  $('viewer-zoom').addEventListener('change',()=>{scale();sync();});window.addEventListener('resize',keepPlace);scale();opening();
   $('viewer-export').addEventListener('click',async()=>{
     if(exporting)return;exporting=true;$('viewer-export').disabled=true;$('viewer-status').textContent='Preparing your complete PDF…';
     try{
