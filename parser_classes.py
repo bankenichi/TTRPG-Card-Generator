@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 
 from parser_utils import (
     BYPASS_EXCLUDED_SOURCES_DTYPES,
@@ -578,6 +579,66 @@ def safe_join_proficiencies(prof_list, item_type=""):
 # CLASS ENRICHER
 # ---------------------------------------------------------------------------
 
+# Books read for the advice on playing a class, by path: their text, and their data once it is wanted.
+_BOOKS = {}
+
+
+def clear_books():
+    """Forget the books read (card_engine, once a category is made)."""
+    _BOOKS.clear()
+
+
+def _book_section(path, heading):
+    """The section of a book named `heading` (any case), or None: when the library has no such book, or the book has
+    no such section (its text is looked through before it is read as data)."""
+    if path not in _BOOKS:
+        try:
+            with open(path, encoding='utf-8') as source:
+                _BOOKS[path] = [source.read(), None]
+        except OSError:
+            _BOOKS[path] = ['', None]
+    held = _BOOKS[path]
+    if heading.lower() not in held[0].lower():
+        return None
+    if held[1] is None:
+        try:
+            held[1] = json.loads(held[0])
+        except ValueError:
+            held[1] = {}
+
+    def find(value):
+        if isinstance(value, dict):
+            if str(value.get('name', '')).strip().lower() == heading.lower():
+                return value
+            value = list(value.values())
+        if isinstance(value, list):
+            for each in value:
+                found = find(each)
+                if found is not None:
+                    return found
+        return None
+    return find(held[1])
+
+
+def playing_guidance(item):
+    """The book's advice on playing a class, as the class card's last feature: World of Warcraft's "Playing a Priest"
+    and its specializations (Discipline, Holy, Shadow), each the subclass, spells, feats and other choices that
+    make one. Read from the book of the class's own source, next to the library's class data; [] when it has none.
+    Subclasses the section shows in full (statblocks) are left out: they have cards of their own."""
+    origin, source = item.get('_origin_file'), str(item.get('source', '')).strip()
+    name = str(item.get('name', '')).strip()
+    if not origin or not source or not name:
+        return []
+    data_dir = os.path.dirname(os.path.dirname(os.path.abspath(origin)))
+    path = os.path.join(data_dir, 'book', f'book-{source.lower()}.json')
+    article = 'an' if name[:1].lower() in 'aeiou' else 'a'
+    section = _book_section(path, f'Playing {article} {name}')
+    if not section:
+        return []
+    kept = [entry for entry in section.get('entries', []) if not (isinstance(entry, dict) and entry.get('type') == 'statblock')]
+    return [{"type": "item", "name": section.get('name'), "entries": kept}] if kept else []
+
+
 def enrich_class(item, type_map=None, all_raw=None):
     result = copy.deepcopy(item)
     name = result.get('name', 'Unknown Class')
@@ -676,6 +737,10 @@ def enrich_class(item, type_map=None, all_raw=None):
             level = 0
             if len(parts) >= 4 and parts[3].isdigit():
                 level = int(parts[3])
+            # The feature is the named class's (name|className|classSource|level|source): a class may take features
+            # of another (World of Warcraft's Demon Hunter is built on the 2024 Ranger), or all of them by _copy.
+            ref_class = parts[1].strip().lower() if len(parts) > 1 and parts[1].strip() else class_name
+            ref_class_source = parts[2].strip().upper() if len(parts) > 2 and parts[2].strip() else class_source
 
             target = None
             for f in all_raw:
@@ -685,8 +750,8 @@ def enrich_class(item, type_map=None, all_raw=None):
 
                     if f_name == ref_name and (not ref_source or f_source == ref_source):
                         if level and str(f.get("level", "")) != str(level): continue
-                        if str(f.get('className', '')).lower().strip() == class_name and \
-                                str(f.get('classSource', '')).upper().strip() == class_source:
+                        if str(f.get('className', '')).lower().strip() == ref_class and \
+                                str(f.get('classSource', '')).upper().strip() == ref_class_source:
                             target = f
                             break
 
@@ -697,6 +762,8 @@ def enrich_class(item, type_map=None, all_raw=None):
                     "name": f"{target.get('name')} (Level {level})",
                     "entries": feature_entries
                 })
+
+    entries.extend(playing_guidance(item))
 
     result['entries'] = entries
     result['meta_left'] = "Class Overview"
@@ -743,6 +810,10 @@ def enrich_subclass(item, type_map=None, all_raw=None):
             level = 0
             if len(parts) >= 6 and parts[5].isdigit():
                 level = int(parts[5])
+            # The feature is the named subclass's (name|className|classSource|subclassShortName|subclassSource|level|
+            # source), which may be another's than this one.
+            ref_class = parts[1].strip().lower() if len(parts) > 1 and parts[1].strip() else class_name
+            ref_short = parts[3].strip().lower() if len(parts) > 3 and parts[3].strip() else subclass_short_name
 
             target = None
             for f in all_raw:
@@ -752,8 +823,8 @@ def enrich_subclass(item, type_map=None, all_raw=None):
 
                     if f_name == ref_name and (not ref_source or f_source == ref_source):
                         if level and str(f.get("level", "")) != str(level): continue
-                        if str(f.get('className', '')).lower().strip() == class_name and \
-                                str(f.get('subclassShortName', '')).lower().strip() == subclass_short_name:
+                        if str(f.get('className', '')).lower().strip() == ref_class and \
+                                str(f.get('subclassShortName', '')).lower().strip() == ref_short:
                             target = f
                             break
 
