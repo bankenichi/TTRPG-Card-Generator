@@ -151,6 +151,10 @@ def printed(versions, index):
     The ones after the first are marked _variant (their source), so the deck keeps them apart."""
     if len(versions) == 1:
         return [versions[0][1]]
+    if versions[0][2].get('_data_type') in ('deity', 'deities'):
+        card = consolidate_deity(versions, index)
+        if card is not None:
+            return [card]
     if not index or versions[0][2].get('_data_type') in ('deity', 'deities'):
         # As before: the first of the best priority. (Deities are consolidated by parser_deities.)
         best = versions[0]
@@ -227,3 +231,173 @@ def printed(versions, index):
             norm['_variant'] = source_of(head[2])
         out.append(norm)
     return out
+
+
+# ---------------------------------------------------------------------------
+# Deities: one card per deity, every book's version consolidated into it.
+# ---------------------------------------------------------------------------
+# The data's two names for one pantheon (the newest book's name is kept), and the 2014 PHB's grab-bag of nonhuman
+# gods, which newer books split into the race pantheons.
+PANTHEON_ALIASES = {'forgotten realms': 'Faerûnian', 'gnomish': 'Gnome'}
+UMBRELLA_PANTHEONS = {'nonhuman'}
+DEITY_FIELDS = ('title', 'alignment', 'domains', 'symbol', 'province', 'altNames', 'category', 'worshipers', 'plane')
+SPLIT_FIELDS = {'title', 'domains', 'province', 'altNames', 'worshipers'}       # a symbol is a phrase, commas and all
+SINGLE_FIELDS = {'alignment', 'plane'}        # one value per setting: a different older one is a contradiction
+ALIKE = 0.8                  # lore paragraphs this alike say the same
+
+
+def _alike(a, b):
+    a, b = _words(a), _words(b)
+    return bool(a) and bool(b) and difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= ALIKE
+
+
+def _units(entries):
+    """A deity's lore as units to compare: its paragraphs and named sections (an unnamed block is opened up)."""
+    from parser_utils import clean_tags
+    out = []
+    for entry in entries if isinstance(entries, list) else [entries]:
+        if isinstance(entry, dict) and not entry.get('name') and isinstance(entry.get('entries'), list):
+            out += _units(entry['entries'])
+        elif isinstance(entry, str):
+            out.append((entry, clean_tags(entry)))
+        elif isinstance(entry, dict):
+            out.append((entry, clean_tags(json.dumps(entry, ensure_ascii=False))))
+    return out
+
+
+def _field_values(version, key):
+    from parser_utils import clean_tags
+    value = version.get(key)
+    if value in (None, '', []):
+        return []
+    if key == 'alignment':
+        return ['/'.join(map(str, value)) if isinstance(value, list) else str(value)]
+    out = []
+    for item in value if isinstance(value, list) else [value]:
+        text = clean_tags(item) if isinstance(item, str) else json.dumps(item, ensure_ascii=False)
+        out += [part.strip() for part in text.split(',')] if key in SPLIT_FIELDS else [text.strip()]
+    return [v for v in out if v]
+
+
+def consolidate_deity(versions, index):
+    """One card for a deity from every book's version (versions: [(priority, norm, raw, resolved)]); None for one.
+    - Settings: a version's pantheon, the data's aliases named (PANTHEON_ALIASES; the PHB's Nonhuman gods count as the
+      deity's own race pantheon). A 2014 core book's version yields to a newer one of the same setting.
+    - Fields (title, symbol, domains...): a value every version gives is plain; any other is marked with its setting
+      (when the deity has several) and book: "the Storm Lord (Exandria, EGW p.23)".
+    - Lore: what the books tell alike comes first (the newest wording); each book's own lore follows in a section named
+      for its setting and book. Lore told by one book of the deity's one setting is its lore, without a heading."""
+    best = versions[0]
+    for version in versions[1:]:
+        if version[0] < best[0]:
+            best = version
+
+    def source_of(raw):
+        return str(raw.get('source', '')).upper()
+
+    def published(version):
+        return (index or {}).get(source_of(version[2]), ('', ''))[1]
+
+    def setting_name(pantheon):
+        return PANTHEON_ALIASES.get(str(pantheon or '').strip().lower(), str(pantheon or 'Unknown').strip())
+
+    # Every version keeps what it alone says (an older book's lore too); only a contradiction goes to the newer book.
+    current = [v for v in versions if not v[2].get('reprintedAs')] or list(versions)
+    current.sort(key=published, reverse=True)                              # newest first
+    if len(current) < 2:
+        return None
+
+    def umbrella(version):
+        return str(version[3].get('pantheon', '')).strip().lower() in UMBRELLA_PANTHEONS
+
+    def values_of(version):
+        return {value.lower() for key in DEITY_FIELDS for value in _field_values(version[3], key)}
+
+    umbrella_settings = {}
+    for version in current:
+        if umbrella(version):
+            # The PHB's Nonhuman gods belong to the race pantheon of the version they share the most with
+            # (Moradin's "Hammer and anvil" is the Dwarven pantheon's).
+            others = [o for o in current if not umbrella(o)]
+            if others:
+                best_match = max(others, key=lambda o: (len(values_of(o) & values_of(version)), published(o)))
+                umbrella_settings[id(version)] = setting_name(best_match[3].get('pantheon'))
+
+    def setting(version):
+        return umbrella_settings.get(id(version)) or setting_name(version[3].get('pantheon'))
+    settings = []
+    for version in current:
+        if setting(version) not in settings:
+            settings.append(setting(version))
+    many = len(settings) > 1
+
+    def ref(version):
+        page = version[3].get('page')
+        return f"{version[2].get('source', '')} p.{page}" if page else str(version[2].get('source', ''))
+
+    def where(found):
+        if many:
+            by_setting = {}
+            for version in found:
+                by_setting.setdefault(setting(version), []).append(ref(version))
+            return '; '.join(f"{name}, {', '.join(refs)}" for name, refs in by_setting.items())
+        return ', '.join(ref(version) for version in found)
+
+    card = dict(best[1])
+    if not many:
+        card['pantheon'] = settings[0]                # one setting: its name (Faerûnian, not the PHB's Forgotten Realms)
+    for key in DEITY_FIELDS:
+        card.pop(key, None)
+        seen = {}                                     # value -> [newest wording, versions giving it]
+        newest_in_setting = {}
+        for version in current:                       # newest first
+            if key in SINGLE_FIELDS:
+                # One value per setting: a different value in an older book of the same setting contradicts it.
+                if setting(version) in newest_in_setting:
+                    continue
+                if _field_values(version[3], key):
+                    newest_in_setting[setting(version)] = version
+            for value in _field_values(version[3], key):
+                # A value that only rewords another (at least 80% alike) is that value, in the newest wording.
+                same = next((k for k, held in seen.items() if k == value.lower() or _alike(value, held[0])), None)
+                found = seen.setdefault(same or value.lower(), [value, []])[1]
+                if not any(f is version for f in found):
+                    found.append(version)
+        if not seen:
+            continue
+        # Marked where the books giving this field disagree: a value all of them give is plain. A deity of several
+        # settings marks a value only some settings give, even where the others are silent: it is theirs alone.
+        giving = list(current) if many else (list(newest_in_setting.values()) if key in SINGLE_FIELDS
+                                             else [v for v in current if _field_values(v[3], key)])
+        def everyones(found):                         # every setting (or, in one setting, every book giving it) says so
+            return {setting(v) for v in found} == set(settings) if many else len(found) == len(giving)
+        shown = [value if everyones(found) else f"{value} ({where(found)})" for value, found in seen.values()]
+        marked = not all(everyones(found) for _, found in seen.values())
+        card[key] = ['; '.join(shown) if marked or key == 'alignment' else ', '.join(shown)]
+
+    units = []                                        # (version, entry, text): newest book first, one wording each
+    for version in current:
+        for entry, text in _units(version[3].get('entries', [])):
+            if not any(u[0] is version and _alike(text, u[2]) for u in units):
+                units.append((version, entry, text))
+    shared, own = [], []
+    for unit in units:
+        if any(u[0] is not unit[0] and _alike(unit[2], u[2]) for u in units):
+            if not any(_alike(unit[2], s[2]) for s in shared):
+                shared.append(unit)
+        else:
+            own.append(unit)
+    entries = [unit[1] for unit in shared]
+    books = []
+    for unit in own:
+        if not any(b is unit[0] for b in books):
+            books.append(unit[0])
+    if not shared and len(books) == 1 and not many:
+        entries += [unit[1] for unit in own]
+    else:
+        for version in books:
+            label = f"{setting(version)} ({ref(version)})" if many else ref(version)
+            entries.append({'type': 'entries', 'name': label, 'entries': [u[1] for u in own if u[0] is version]})
+    card['entries'] = entries
+    card['_consolidated'] = True
+    return card
