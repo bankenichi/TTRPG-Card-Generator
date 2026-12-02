@@ -1138,6 +1138,8 @@ def _deck_script():
                         card.parentElement.appendChild(copy);
                     }
                 }
+                // Fitted: the deck viewer shows a sheet only now (before, its text shows at full size for a moment).
+                document.documentElement.dataset.fitted = 'true';
             };
         </script></body></html>""".replace('__MAX_BODY_SIZE__', str(card_layout.MAX_FONT))
 

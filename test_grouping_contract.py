@@ -181,10 +181,12 @@ class GroupingContractTest(unittest.TestCase):
         # (output/merge-rule): every change is one of these.
         # Changed on 2026-12-01 (asked for by the user): a deck card that only references another entry prints that entry's
         # text (parser_decks.resolve_references); generate_html forgets the files it read for that once a category is made.
+        # Changed on 2026-12-01 (asked for by the user): the deck script marks <html data-fitted> when its cards are fitted, for
+        # the deck viewer to show a sheet only then. An attribute only: no pixel changes (SRD proof).
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'efe67fdba1dd9d5c4b9c4c93149dd7481216083dd949003721fdf2889ab46e25')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'b60445c214ce6b8c286b7a6d1d84598d4ec9fe48b88be956e19e2dd7b081a5d0')
 
     def test_card_assembly_is_frozen(self):
         # Changed on 2026-12-01 (asked for by the user): the card loop reports how many items it has planned
