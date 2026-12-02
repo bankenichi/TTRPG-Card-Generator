@@ -225,7 +225,10 @@ def resolve_copy(item, raw_dict, depth=0):
         kind = item.get('_data_type')
         copied_class = str(copy_meta.get('className', '')).lower().strip() if isinstance(copy_meta, dict) else ''
         if kind == 'subclass' and copied_class:
-            target = raw_dict.get((cname, csource, kind, copied_class))
+            copied_class_source = str(copy_meta.get('classSource', '')).lower().strip()
+            if copied_class_source:
+                target = raw_dict.get((cname, csource, kind, copied_class, copied_class_source))
+            target = target or raw_dict.get((cname, csource, kind, copied_class))
         if not target and kind:
             target = raw_dict.get((cname, csource, kind))
         target = target or raw_dict.get((cname, csource)) or raw_dict.get(cname)
@@ -655,7 +658,13 @@ class DatasetState:
 def entry_key(item):
     """The name an entry is known by when the best source of each is kept. A subclass is known by its class's name
     too, and a class is never the same entry as a subclass: World of Warcraft's Demon Hunter has a subclass named
-    Demon Hunter, and its Hunter one named Hunter, as the 2024 Ranger has. Any other entry, by its name."""
+    Demon Hunter, and its Hunter one named Hunter, as the 2024 Ranger has. Any other entry, by its name. A version
+    printed beside the leading one (merge_rule: unique by mechanics or lore) is known by its source too."""
+    key = _entry_name(item)
+    return f"{key}|variant|{item['_variant']}" if item.get('_variant') else key
+
+
+def _entry_name(item):
     name = str(item.get('name', '')).lower().strip()
     kind = item.get('_data_type')
     if kind == 'subclass':
@@ -747,7 +756,11 @@ def load_dataset_entries(ds_info, state):
             if kind:
                 state.raw_dict[(n, s, kind)] = item
                 if kind == 'subclass':
-                    state.raw_dict[(n, s, kind, str(item.get('className', '')).lower().strip())] = item
+                    class_name = str(item.get('className', '')).lower().strip()
+                    state.raw_dict[(n, s, kind, class_name)] = item
+                    # And by the class's source: a book prints a subclass for the 2014 class and a copy of it for the 2024
+                    # one (Echo Knight), and the copy must find the original, not itself.
+                    state.raw_dict[(n, s, kind, class_name, str(item.get('classSource', '')).lower().strip())] = item
 
     is_items_dataset = 'items' in os.path.basename(primary_file).lower()
     primary_raw_items = get_dataset_items(primary_file)
@@ -756,10 +769,12 @@ def load_dataset_entries(ds_info, state):
     from parser_utils import META_ONLY_DTYPES
     meta_types = META_ONLY_DTYPES
 
-    ds_best = {}  
+    versions = {}               # entry_key -> [(priority, normalized, raw, resolved)], in the order first met
     for item in items_to_process:
         if not isinstance(item, dict): continue
         if item.get('_data_type') in meta_types: continue
+        # A subrace without a name only marks its race as printed whole (Half-Orc in the PHB): not a card of its own.
+        if item.get('_data_type') == 'subrace' and not str(item.get('name') or '').strip(): continue
 
         resolved_item = resolve_copy(item, state.raw_dict)
         norm_item = normalize_item(resolved_item, state.raw_dict, state.item_entry_dict)
@@ -780,9 +795,11 @@ def load_dataset_entries(ds_info, state):
         if pre_filter_hook:
             pre_filter_hook(norm_item, primary_file, all_raw)
 
-        if name_key not in ds_best or current_priority < ds_best[name_key][0]:
-            ds_best[name_key] = (current_priority, norm_item)
-    return primary_file, [norm_item for _, norm_item in ds_best.values()]
+        versions.setdefault(name_key, []).append((current_priority, norm_item, item, resolved_item))
+    # Which versions of each name are printed: the leading one, and any unique beside it (merge_rule).
+    import merge_rule
+    index = merge_rule.book_index(primary_file)
+    return primary_file, [norm for found in versions.values() for norm in merge_rule.printed(found, index)]
 
 
 def filter_values(norm_item, f_key):
@@ -1258,6 +1275,8 @@ def prepare_items(payload):
             group_key = (origin_file, item['_data_type'], base_key)
             if item['_data_type'] in ('class', 'subclass', 'card'):     # as entry_key tells them apart
                 group_key = (origin_file, item['_data_type'], entry_key(item))
+        if item.get('_variant'):                                       # a version printed beside the leading one
+            group_key = (group_key, item['_variant'])
         
         if group_key not in grouped_items: grouped_items[group_key] = {'variants': {}, 'base': None, 'variant_type': None}
         if variant_type:
