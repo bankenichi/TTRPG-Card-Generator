@@ -175,10 +175,14 @@ class GroupingContractTest(unittest.TestCase):
         # features it borrows (output/wow-classes/titles.py).
         # Changed on 2026-12-01 (asked for by the user): a deck's card belongs to its deck (entry_key), since several decks
         # share card names (Balance, Comet, Donjon); every other category of the full library is byte for byte as before.
+        # Changed on 2026-12-01 (asked for by the user): which printings of a name are printed is merge_rule.py's to decide
+        # (the leading one, and any unique by mechanics or lore beside it); a subclass's copy finds its original by its
+        # class's source too (Echo Knight); nameless subraces print no card. Compared card by card on the full library
+        # (output/merge-rule): every change is one of these.
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'2d4847840fcd61ad65abb60728268e2f3aff91a82020d79805a3ebcc92f9b380')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'168777e143f65f2288b9e647ee3d3a06fcfc7b22d833287329a4030f00473e28')
 
     def test_card_assembly_is_frozen(self):
         # Changed on 2026-12-01 (asked for by the user): the card loop reports how many items it has planned
