@@ -179,10 +179,12 @@ class GroupingContractTest(unittest.TestCase):
         # (the leading one, and any unique by mechanics or lore beside it); a subclass's copy finds its original by its
         # class's source too (Echo Knight); nameless subraces print no card. Compared card by card on the full library
         # (output/merge-rule): every change is one of these.
+        # Changed on 2026-12-01 (asked for by the user): a deck card that only references another entry prints that entry's
+        # text (parser_decks.resolve_references); generate_html forgets the files it read for that once a category is made.
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'168777e143f65f2288b9e647ee3d3a06fcfc7b22d833287329a4030f00473e28')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'efe67fdba1dd9d5c4b9c4c93149dd7481216083dd949003721fdf2889ab46e25')
 
     def test_card_assembly_is_frozen(self):
         # Changed on 2026-12-01 (asked for by the user): the card loop reports how many items it has planned
