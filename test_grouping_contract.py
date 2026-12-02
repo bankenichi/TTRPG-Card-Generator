@@ -161,10 +161,14 @@ class GroupingContractTest(unittest.TestCase):
         # printed every page as before (214/214 identical to desktop).
         # Changed on 2026-12-01 (asked for by the user): the card loop also counts each card under a coarse group
         # (deck_group: rarity, creature type, spell level, type line) for the workbench's deck summary. Counting only.
+        # Changed on 2026-12-01 (asked for by the user): a category's items are prepared once (prepare_items) and a
+        # slice made from its share (slice_items), so Android's slices stop each reading the whole category; each entry
+        # is rendered once for both text checks, and split items copy no entries that are replaced anyway. Every
+        # full-library category is byte for byte as before, whole and sliced (output/slice-reads/exact.py).
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'a88a474872e78b7d288132ebe6b36ef87f8240b802ad1506464de86fab75555b')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'bbae80b23a72b1050069e13c9d02f0718ad157070c5e4fd11c0d8c91bf33f77e')
 
     def test_card_assembly_is_frozen(self):
         # Changed on 2026-12-01 (asked for by the user): the card loop reports how many items it has planned

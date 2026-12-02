@@ -76,13 +76,15 @@ def generate_part(part, generate_html, labels=None):
     return result, (share_document_art(document) if '<body>' in document.lower() else None)
 
 
-def generate_slice(part, generate_html, labels, items_slice):
+def generate_slice(part, generate_html, labels, items_slice, prepared=None):
     """Slice k of n of one category ((k, n)): its counts and its cards, rendered, labelled and inert.
     A large category is generated in slices by several processes (Android) and put back together
-    with join_slices into exactly what generate_part makes of it."""
+    with join_slices into exactly what generate_part makes of it. `prepared`, given, is the slice's
+    items already prepared (card_engine.slice_items), read and grouped once for every slice."""
     from safe_html import sanitize_card_html
     from source_labels import label_sources
-    result = generate_html(part, output_html_path=None, document_only=True, items_slice=tuple(items_slice)) or {}
+    extra = {} if prepared is None else {'prepared': prepared}
+    result = generate_html(part, output_html_path=None, document_only=True, items_slice=tuple(items_slice), **extra) or {}
     slots, cards = result.pop('card_slots', []), []
     for number, card in enumerate(slots, 1):
         cards.append(sanitize_card_html(label_sources(card, labels)[0]))
