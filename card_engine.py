@@ -1178,7 +1178,9 @@ def generate_html(payload, output_html_path=None, document_only=False, items_sli
         # several processes, then exporting, has no memory to keep a library's measurements in.
         card_layout.clear_caches()
         from parser_classes import clear_books
+        from parser_decks import clear_references
         clear_books()
+        clear_references()
 
 
 def slice_items(prepared, k, n):
