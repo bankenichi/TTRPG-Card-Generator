@@ -251,7 +251,17 @@
     const result=type.includes('application/json')?await response.json():{error:(await response.text()).replace(/<[^>]*>/g,' ').trim()};
     if(!response.ok||result.error)throw new Error(result.error||'The request could not be completed.');return result;
   }
+  // The deck last made in this tab. Opening the viewer leaves this page (in the app, in the same view), and Back loads
+  // it afresh: the deck is shown again from here. Kept for this tab only (sessionStorage).
+  const deckKey='ttrpg.lastDeck.v1';
+  function showDeck(result,signature){
+    $('result-panel').hidden=false;$('result-title').textContent=`${result.card_count.toLocaleString()} cards, ready to deal.`;
+    $('result-detail').textContent=`${result.item_count.toLocaleString()} entries · ${result.sheet_count.toLocaleString()} sheets · Letter paper`;
+    $('preview-link').href=result.preview;$('summary-open').href=result.preview;$('result-types').replaceChildren();
+    generatedSignature=signature;renderCategories(result);
+  }
   async function generate(kind) {
+    if(kind==='Cards')try{sessionStorage.removeItem(deckKey);}catch(_){}
     if(generating)return;
     const payload=buildPayload(kind);if(kind==='Cards'&&!payload.datasets.length){setStatus('Select at least one content category.');return;}
     if(kind==='Cards')generatedSignature=null;
@@ -274,12 +284,9 @@
       if(!result.card_count){setStatus('No cards matched these filters. Adjust the selection and try again.');activity('No cards matched these filters.',{error:true,timeout:5000});return;}
       if(kind==='Backs'){$('backs-panel').hidden=false;$('backs-preview-link').href=result.preview;activity('Card backs are ready.',{timeout:4000});}
       else {
-        $('result-panel').hidden=false;$('result-title').textContent=`${result.card_count.toLocaleString()} cards, ready to deal.`;
-        $('result-detail').textContent=`${result.item_count.toLocaleString()} entries · ${result.sheet_count.toLocaleString()} sheets · Letter paper`;
-        $('preview-link').href=result.preview;$('summary-open').href=result.preview;$('result-types').replaceChildren();
-        generatedSignature=JSON.stringify(payload);clearInterval(ticker);
+        clearInterval(ticker);showDeck(result,JSON.stringify(payload));
+        try{sessionStorage.setItem(deckKey,JSON.stringify({result,signature:generatedSignature}));}catch(_){}
         activity(`${result.card_count.toLocaleString()} cards ready · ${result.sheet_count.toLocaleString()} sheets`,{timeout:5000});
-        renderCategories(result);
       }
       setStatus(kind==='Backs'?'Card backs are ready to preview or export.':'Your deck is ready. Preview it or save a complete PDF.');
       reveal(kind==='Backs'?'backs-panel':'result-panel');
@@ -330,5 +337,7 @@
   window.WorkbenchTools={buildPayload,getSelection:()=>JSON.parse(JSON.stringify(state)),timeLeft,eta,learn,rate};
   if(config.platform==='android')document.querySelectorAll('a[target="_blank"]').forEach(link=>link.removeAttribute('target'));
   if(config.pdfExport===false){$('export-cards').hidden=true;$('export-backs').hidden=true;}
-  renderLibrary();renderFilters();renderAppearance();renderSummary();
+  renderLibrary();renderFilters();renderAppearance();
+  try{const last=JSON.parse(sessionStorage.getItem(deckKey)||'null');if(last&&last.result&&last.result.preview){showDeck(last.result,last.signature);setStatus('Your deck is ready. Preview it or save a complete PDF.');}}catch(_){}
+  renderSummary();
 })();

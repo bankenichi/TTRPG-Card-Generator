@@ -135,6 +135,6 @@
  "ui/viewer.js": "e89d38697290f4191b03d8fbe123a579e9fa188483b98f0acda4b882fed9d92b",
  "ui/workbench.css": "90320832f536b74a8706a08cc91f068d5f43b977a44506d7c875aaa16d6143fa",
  "ui/workbench.html.template": "55b72e34df0d5b02ec6c33a9df856ab2225b7fdf22708fea8c0476a72bf38f5b",
- "ui/workbench.js": "9b2aff6a3ccfac976add069a100e5634af597548400aeec665bf7ca4a84e9b57",
+ "ui/workbench.js": "f0e2b53c19e818524bcbddf711a32a5a809e7dcf4280ae0f9bf82e4c74b4cf0b",
  "bundled_srd/srd-5.2.1.zip": "86b915d7096834c1c8003f211ea1d0cf6b1b0410b24e4d486978ecedaf590ac4"
 }
