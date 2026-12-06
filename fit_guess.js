@@ -82,7 +82,9 @@
         return [pieces(s, new Set()), Math.max(0, ...s.split(' ').map(w => em(w, REG))), em(s, REG)]; })));
     const landscape = card.classList.contains('landscape');
     const columns = /column-count:\s*2/.test(inner.getAttribute('style') || '') ? 2 : 1;
-    const full = landscape ? 298 : 202, width = columns === 2 ? (full - 20) / 2 : full, split = columns;
+    // The text's width (card_layout.content_width), the header's and the footer's (set in from it: card_layout.NEST).
+    const full = landscape ? 310 : 218, width = columns === 2 ? (full - 12.5) / 2 : full, split = columns;
+    const header = full - (landscape ? 16 : 10), base = full - (landscape ? 18 : 12);
     const titleText = text(card.querySelector('.title')).toUpperCase(), footerText = text(card.querySelector('.card-footer')), metaText = text(card.querySelector('.meta'));
     const title = pieces(titleText, new Set(titleText.split(' '))), footer = footerText ? pieces(footerText, new Set(footerText.split(' '))) : null;
     const meta = pieces(metaText, new Set(metaText.split(' ')));
@@ -104,10 +106,10 @@
         for (const b of blocks) textLines += lines(b.parts, size, Math.max(20, width - b.indent * size));
         let rowLines = 0, rowCount = 0;
         for (const t of cells) { const rows = tableLines(t, size); rowCount += rows.length; for (const n of rows) rowLines += n; }
-        const terms = [textLines * pitch / split, gaps * size / split, rowLines * 0.9 * pitch / split, rowCount / split, cells.length, (blocks[0] ? blocks[0].top : 0) * size, 1];
+        const terms = [textLines * pitch / split, gaps * size / split, rowLines * 0.9 * size * 1.1 / split, rowCount / split, cells.length, (blocks[0] ? blocks[0].top : 0) * size, 1];
         const titleSize = Math.max(size * 1.04, 7), small = Math.max(size * 0.7, 6.3);
-        const roomTerms = [1, (lines(title, titleSize, full - Math.max(size * 2.9, 12) - Math.max(size, 2) - 30) - 1) * titleSize * (0.95 + (size - MIN) / (11.5 - MIN) * 0.15),
-            footer ? lines(footer, small, full) * small * 1.2 : 0, footer ? 1 : 0, lines(meta, small, full) * small];
+        const roomTerms = [1, (lines(title, titleSize, header - Math.max(size * 2.9, 12) - Math.max(size, 2) - 30) - 1) * titleSize * (0.95 + (size - MIN) / (11.5 - MIN) * 0.15),
+            footer ? lines(footer, small, base) * small * 1.15 : 0, footer ? 1 : 0, lines(meta, small, header) * small];
         return [terms, roomTerms];
     };
     if (describe) return {landscape, terms: sizes.map((_, index) => termsAt(index))};

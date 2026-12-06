@@ -449,6 +449,28 @@ def get_cell_text(cell):
 
     return clean_tags(str(cell))
 
+
+def table_rows(entry):
+    """Each row of a table entry as its list of cells."""
+    return [row if isinstance(row, list) else row.get('row', []) if isinstance(row, dict) else [row]
+            for row in entry.get('rows', [])]
+
+
+def column_styles(entry):
+    """A table's column classes. A col-2 column (a sixth of the table) whose every cell is short, as a die
+    roll's is, is made auto-w instead: as wide as its contents, the rest of the row going to the text."""
+    styles = [str(style or '') for style in entry.get('colStyles', [])]
+    labels, rows = entry.get('colLabels', []), table_rows(entry)
+    for index, style in enumerate(styles):
+        classes = style.split()
+        if 'col-2' not in classes:
+            continue
+        texts = ([clean_tags(str(labels[index]))] if index < len(labels) else []) + [
+            get_cell_text(row[index]) for row in rows if index < len(row)]
+        if all(len(text) < 10 for text in texts):
+            styles[index] = ' '.join('auto-w' if name == 'col-2' else name for name in classes)
+    return styles
+
 # Entries that name an option whose rules are printed elsewhere, and the key
 # holding that name. (An embedded 'statblock' or 'image' is left out: the stat
 # block is a card of its own, and cards carry no pictures.)
@@ -591,7 +613,7 @@ def parse_entry_to_html(entry):
             compact = ' compact' if entry.get('_compact') else ''
             html += f'<div class="card-table-block"><table class="card-table{compact}">'
             cols = entry.get('colLabels', [])
-            col_styles = entry.get('colStyles', [])
+            col_styles = column_styles(entry)
             if cols:
                 th_html = ""
                 for i, c in enumerate(cols):
@@ -600,9 +622,8 @@ def parse_entry_to_html(entry):
                     th_html += f'<th{style_class}{nowrap}>{clean_tags(str(c))}</th>'
                 html += f"<thead><tr>{th_html}</tr></thead>"
             html += "<tbody>"
-            for row in entry.get('rows', []):
+            for rc in table_rows(entry):
                 html += "<tr>"
-                rc = row if isinstance(row, list) else row.get('row', []) if isinstance(row, dict) else [row]
                 for i, cell in enumerate(rc):
                     style_class = f' class="{col_styles[i]}"' if i < len(col_styles) and col_styles[i] else ''
                     cell_text = get_cell_text(cell)
@@ -638,7 +659,7 @@ def footer_rows(item):
     custom_left, custom_right, cost, weight = footer_texts(item)
     rows = []
     if custom_left or custom_right:
-        rows.append(((custom_left, custom_right), 2.0))
+        rows.append(((custom_left, custom_right), 0.0))
     if cost or weight:
         rows.append(((str(cost), str(weight)), 0.0))
     return rows
@@ -848,7 +869,7 @@ def assemble_document(card_slots):
 
 
 def _deck_head():
-    return f"""
+    head = f"""
     <!DOCTYPE html>
     <html lang="en">
     <head><meta charset="UTF-8"><title>Custom TTRPG Deck</title>
@@ -860,12 +881,21 @@ def _deck_head():
             .page {{ width: 8.5in; height: 11in; display: grid; grid-template-columns: repeat(3, 2.5in); grid-template-rows: repeat(3, 3.5in); margin: 0 auto; padding: 0.25in 0.5in; page-break-after: always; background-color: white; }}
             .card-slot {{ width: 2.5in; height: 3.5in; display: flex; align-items: center; justify-content: center; position: relative; }}
             .card {{ position: relative; border-style: solid; border-width: 3px; border-radius: 8px; overflow: hidden; display: flex; flex-direction: column; flex-shrink: 0; border-color: var(--primary); background-color: var(--bg); }}
-            .card::before {{ content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-image: var(--bg-uri); background-size: 100% 100%; background-repeat: no-repeat; background-position: center; z-index: 0; }}
+            /* The background is drawn larger than the card's inside, about its centre, so that its frame line sits 2px
+               inside the trim; what falls beyond the trim is clipped. A plate (pdf_layout) is cut to the inside already. */
+            .card::before {{ content: ""; position: absolute; top: calc(-1 * var(--grow-y)); left: calc(-1 * var(--grow-x)); right: calc(-1 * var(--grow-x)); bottom: calc(-1 * var(--grow-y)); background-image: var(--bg-uri); background-size: 100% 100%; background-repeat: no-repeat; background-position: center; z-index: 0; }}
             .card::after {{ content: ""; position: absolute; top: 50%; left: 50%; width: 75%; height: 75%; transform: translate(-50%, -50%); background-color: var(--primary); mask-image: var(--watermark-uri); -webkit-mask-image: var(--watermark-uri); mask-size: contain; -webkit-mask-size: contain; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; mask-position: center; -webkit-mask-position: center; z-index: 0; opacity: 0.25; pointer-events: none; }}
-            .portrait {{ width: 2.5in; height: 3.5in; padding: 16px; display: flex; flex-direction: column; }}
-            .landscape {{ width: 3.5in; height: 2.5in; transform: rotate(-90deg); padding: 6px 16px; display: flex; flex-direction: column; }}
+            .portrait {{ width: 2.5in; height: 3.5in; padding: __PORTRAIT_PADDING__; display: flex; flex-direction: column; --grow-x: __PORTRAIT_GROW_X__; --grow-y: __PORTRAIT_GROW_Y__; }}
+            .landscape {{ width: 3.5in; height: 2.5in; transform: rotate(-90deg); padding: __LANDSCAPE_PADDING__; display: flex; flex-direction: column; --grow-x: __LANDSCAPE_GROW_X__; --grow-y: __LANDSCAPE_GROW_Y__; }}
             .header, .header-divider, .content-wrapper {{ position: relative; z-index: 1; width: 100%; }}
-            .header {{ display: flex; align-items: center; gap: 12px; margin-bottom: 2px; padding: 0; }}
+            /* The header and footer keep inside the background's corner brackets. The icon spans both rows of the header:
+               the title (row 1) and the divider under it (row 2, which grows with the icon), so the text starts below
+               whichever of the two reaches lower. */
+            .header {{ display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto 1fr; align-items: start; column-gap: 12px; padding: 0; }}
+            .portrait .header {{ margin: __PORTRAIT_HEADER_MARGIN__; width: auto; }}
+            .landscape .header {{ margin: __LANDSCAPE_HEADER_MARGIN__; width: auto; }}
+            .header > .icon {{ grid-column: 1; grid-row: 1 / span 2; }}
+            .header > .title-box {{ grid-column: 2; grid-row: 1; }}
             .content-wrapper {{ flex-grow: 1; overflow: hidden; display: flex; flex-direction: column; padding: 0; min-height: 0; }}
             .icon {{ width: 34px; height: 34px; flex-shrink: 0; background-color: var(--primary); mask-image: var(--icon-uri); -webkit-mask-image: var(--icon-uri); mask-size: contain; -webkit-mask-size: contain; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; mask-position: center; -webkit-mask-position: center; }}
             .title-box {{ flex-grow: 1; min-width: 0; display: flex; flex-direction: column; }}
@@ -876,11 +906,12 @@ def _deck_head():
             .content-inner p {{ margin: 0 0 0.4em 0; color: #111111; break-inside: auto; overflow-wrap: anywhere; }}
             .card-list {{ margin: 0 0 0.4em 0; padding-left: 1.2em; color: #111111; }}
             .card-nested {{ margin: 0 0 0.4em 0; color: #111111; break-after: avoid; }}
+            .content-inner > :first-child {{ margin-top: 0 !important; }}  /* a card's first heading starts at the top */
             .card-strong {{ color: var(--primary); }}
             
             .card-table-block {{ display: block; width: 100%; max-width: 100%; break-inside: avoid; }}
             .card-table {{ border-color: var(--primary); color: #111111; width: 100%; table-layout: auto; border-collapse: collapse; margin-bottom: 0.4em; }}
-            .card-table th, .card-table td {{ border-color: var(--primary); border: 1px solid; padding: 2px 4px; text-align: left; font-size: var(--cell-size, 0.9em) !important; font-family: var(--cell-font, inherit); min-width: 0; max-width: 100%; word-wrap: break-word; white-space: normal; vertical-align: top; }}
+            .card-table th, .card-table td {{ border-color: var(--primary); border: 1px solid; padding: 2px 4px 1px; line-height: __CELL_LINE__; text-align: left; font-size: var(--cell-size, 0.9em) !important; font-family: var(--cell-font, inherit); min-width: 0; max-width: 100%; word-wrap: break-word; white-space: normal; vertical-align: top; }}
             .card-table th {{ color: var(--primary); background-color: rgba(0,0,0,0.05); }}
             .card-table.compact th, .card-table.compact td {{ padding-top: 1px; padding-bottom: 1px; }}
             .card-table tr {{ break-inside: avoid; page-break-inside: avoid; }}
@@ -894,15 +925,30 @@ def _deck_head():
             .border-0 {{ border: none !important; }}
             .col-2 {{ width: 16.666% !important; }}
             
-            .header-divider {{ display: block; width: min(2in, 100%); max-width: 2in !important; height: 10px !important; flex-shrink: 0; margin: 6px auto; background-color: var(--primary); mask-image: var(--divider-uri); -webkit-mask-image: var(--divider-uri); mask-size: 100% 100%; -webkit-mask-size: 100% 100%; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; mask-position: center; -webkit-mask-position: center; }}
+            /* Under the title, across the header, but clear of the icon beside it. */
+            .header > .header-divider {{ grid-column: 1 / -1; grid-row: 2; justify-self: center; width: min(2in, calc(100% - 2 * (var(--icon-size, 34px) + 3px))); }}
+            .header-divider {{ display: block; width: min(2in, 100%); max-width: 2in !important; height: 10px !important; flex-shrink: 0; margin: 1px auto 6px; background-color: var(--primary); mask-image: var(--divider-uri); -webkit-mask-image: var(--divider-uri); mask-size: 100% 100%; -webkit-mask-size: 100% 100%; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; mask-position: center; -webkit-mask-position: center; }}
             .icon.drawn, .header-divider.drawn {{ background-color: transparent; mask-image: none; -webkit-mask-image: none; }}
             .icon.drawn > svg, .header-divider.drawn > svg {{ display: block; width: 100%; height: 100%; color: var(--primary); }}
             .card.drawn-watermark::after {{ content: none; }}
             .card > svg.watermark {{ position: absolute; top: 50%; left: 50%; width: 75%; height: 75%; transform: translate(-50%, -50%); color: var(--primary); z-index: 0; opacity: 0.25; pointer-events: none; }}
             .card.stripe-copy {{ position: absolute; margin: 0; pointer-events: none; z-index: 2; }}
-            .card-footer {{ display: flex; flex-direction: column; margin-top: auto; padding-top: 6px; color: var(--primary); font-size: 8px; font-weight: bold; z-index: 1; border-top: 1px solid transparent; }}
+            .card-footer {{ display: flex; flex-direction: column; margin-top: auto; padding-top: 2px; line-height: __FOOTER_LINE__; color: var(--primary); font-size: 8px; font-weight: bold; z-index: 1; border-top: 1px solid transparent; }}
+            .portrait .card-footer {{ margin: auto __PORTRAIT_FOOTER_SIDE__ __PORTRAIT_FOOTER_BOTTOM__; }}
+            .landscape .card-footer {{ margin: auto __LANDSCAPE_FOOTER_SIDE__ __LANDSCAPE_FOOTER_BOTTOM__; }}
+            /* An enlarged price symbol does not make its line taller. */
+            .card-footer [style*="font-size: 1.4em"] {{ line-height: 0; }}
         </style>
     </head><body>"""
+    px = lambda value: f'{value:g}px'
+    for layout in ('portrait', 'landscape'):
+        name, (vertical, horizontal), nest = layout.upper(), card_layout.PADDING[layout], card_layout.NEST[layout]
+        grow_y, grow_x = card_layout.BACKGROUND_GROW[layout]
+        for key, value in (('PADDING', f'{px(vertical)} {px(horizontal)}'), ('GROW_X', px(grow_x)), ('GROW_Y', px(grow_y)),
+                           ('HEADER_MARGIN', f"{px(nest['top'])} {px(nest['header_side'])} 0"),
+                           ('FOOTER_SIDE', px(nest['footer_side'])), ('FOOTER_BOTTOM', px(nest['bottom']))):
+            head = head.replace(f'__{name}_{key}__', value)
+    return head.replace('__FOOTER_LINE__', f'{card_layout.FOOTER_LINE:g}').replace('__CELL_LINE__', f'{card_layout.CELL_LINE:g}')
 
 
 def _deck_script():
@@ -1044,8 +1090,9 @@ def _deck_script():
                         if (title) { title.style.setProperty('font-size', snap(Math.max(size * 1.04, 7)) + 'px', 'important'); title.style.setProperty('font-family', face(snap(Math.max(size * 1.04, 7)))); title.style.setProperty('line-height', (0.95 + ratio * 0.15).toFixed(2), 'important'); }
                         if (meta) { meta.style.setProperty('font-size', small + 'px', 'important'); meta.style.setProperty('font-family', face(small)); meta.style.setProperty('margin-top', (ratio * 4).toFixed(1) + 'px', 'important'); }
                         if (icon) { icon.style.setProperty('width', Math.max(size * 2.9, 12) + 'px', 'important'); icon.style.setProperty('height', Math.max(size * 2.9, 12) + 'px', 'important'); }
-                        if (header) { header.style.setProperty('gap', Math.max(size * 1.0, 2) + 'px', 'important'); header.style.setProperty('margin-bottom', (ratio * 2).toFixed(1) + 'px', 'important'); }
-                        if (divider) { divider.style.setProperty('height', (3 + ratio * 7).toFixed(1) + 'px', 'important'); divider.style.setProperty('margin', (0.5 + ratio * 5.5).toFixed(1) + 'px auto', 'important'); }
+                        // The divider keeps clear of the icon beside it (--icon-size), 1px under the title.
+                        if (header) { header.style.setProperty('column-gap', Math.max(size * 1.0, 2) + 'px', 'important'); header.style.setProperty('--icon-size', Math.max(size * 2.9, 12) + 'px'); }
+                        if (divider) { divider.style.setProperty('height', (3 + ratio * 7).toFixed(1) + 'px', 'important'); divider.style.setProperty('margin', '__DIVIDER_GAP__px auto ' + (0.5 + ratio * 5.5).toFixed(1) + 'px', 'important'); }
                     };
                     const tables = exactPixels ? [...inner.querySelectorAll('table.card-table')] : [];
                     tables.forEach(releaseColumns);
@@ -1141,7 +1188,7 @@ def _deck_script():
                 // Fitted: the deck viewer shows a sheet only now (before, its text shows at full size for a moment).
                 document.documentElement.dataset.fitted = 'true';
             };
-        </script></body></html>""".replace('__MAX_BODY_SIZE__', str(card_layout.MAX_FONT))
+        </script></body></html>""".replace('__MAX_BODY_SIZE__', str(card_layout.MAX_FONT)).replace('__DIVIDER_GAP__', f'{card_layout.DIVIDER_GAP:g}')
 
 
 # Called with (items planned, items) every 20 items while a deck's cards are planned, when set
@@ -1461,7 +1508,7 @@ def _build_deck(condensed_items, unique_item_count, type_counts, custom_assets, 
             
             # The browser balances two-column cards itself; see card_layout.
             rendered = "".join(parse_entry_to_html(entry) for entry in cols[0])
-            extra_style = "column-count: 2; column-gap: 20px;" if item.get('is_two_col_layout') else ""
+            extra_style = f"column-count: 2; column-gap: {card_layout.COLUMN_GAP:g}px;" if item.get('is_two_col_layout') else ""
             content_html = f'<div class="content-inner" style="{extra_style}">{rendered}</div>'
 
             meta_left = item.get('meta_left', '')
@@ -1484,7 +1531,7 @@ def _build_deck(condensed_items, unique_item_count, type_counts, custom_assets, 
 
             footer_html = ""
             if custom_footer_left or custom_footer_right:
-                footer_html += f'<div style="display: flex; justify-content: space-between; width: 100%; margin-bottom: 2px;"><span>{custom_footer_left}</span><span>{custom_footer_right}</span></div>'
+                footer_html += f'<div style="display: flex; justify-content: space-between; width: 100%;"><span>{custom_footer_left}</span><span>{custom_footer_right}</span></div>'
             if cost_str or weight_str:
                 footer_html += f'<div style="display: flex; justify-content: space-between; width: 100%;"><span>{cost_str}</span><span>{weight_str}</span></div>'
             
@@ -1553,8 +1600,8 @@ def _build_deck(condensed_items, unique_item_count, type_counts, custom_assets, 
                             </h1>
                             <div class="meta"><span>{meta_left}</span><span style="font-style: italic;">{src_str}</span></div>
                         </div>
+                        <div class="header-divider{' drawn' if div_svg else ''}">{div_svg}</div>
                     </div>
-                    <div class="header-divider{' drawn' if div_svg else ''}">{div_svg}</div>
                     <div class="content-wrapper">
                         {content_html}
                     </div>

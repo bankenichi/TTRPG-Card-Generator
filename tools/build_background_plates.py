@@ -37,12 +37,14 @@ QUALITY = 0.95
 # (a back is a portrait card whose emblem is drawn over its background, as a front's watermark is).
 FRONT_SIZES, BACK_SIZES = ((234, 330), (330, 234)), ((234, 330),)
 
-RENDER = """async ([uri, width, height, matte, quality]) => {
+# A front's artwork is drawn larger than the card's inside, as the stylesheet shows it (card_layout.BACKGROUND_GROW:
+# its frame line 2px inside the trim), and the plate is what falls inside the card.
+RENDER = """async ([uri, width, height, matte, quality, growX, growY]) => {
   const image = new Image(); image.src = uri; await image.decode();
   const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
   const context = canvas.getContext('2d');
   context.fillStyle = matte; context.fillRect(0, 0, width, height);
-  context.drawImage(image, 0, 0, width, height);
+  context.drawImage(image, -growX, -growY, width + 2 * growX, height + 2 * growY);
   return canvas.toDataURL('image/jpeg', quality);
 }"""
 
@@ -70,6 +72,14 @@ def shape(svg):
     return base[4], [f'{round(radius / float(box[1]) * 100, 6)}%', f'{round(radius / float(box[2]) * 100, 6)}%']
 
 
+def grow(path, width, height):
+    """[vertical, horizontal] px the artwork reaches past a card's inside of this size: fronts only."""
+    from card_layout import BACKGROUND_GROW
+    if 'parchment-background' not in path.name:
+        return [0, 0]
+    return list(BACKGROUND_GROW['portrait' if height > width else 'landscape'])
+
+
 def expected():
     sys.path.insert(0, str(ROOT))
     from card_engine import load_svg_as_data_uri
@@ -77,7 +87,7 @@ def expected():
     for path, sizes in bundled():
         matte, radius = shape(path.read_text(encoding='utf-8'))
         entries.append({'svg': path.name, 'svg_sha256': hashlib.sha256(path.read_bytes()).hexdigest(), 'matte': matte,
-                        'radius': radius, 'sizes': sizes,
+                        'radius': radius, 'sizes': sizes, 'grow': {f'{w}x{h}': grow(path, w, h) for w, h in sizes},
                         'uri': load_svg_as_data_uri(path.name, force_stretch=True)})
     return entries
 
@@ -96,11 +106,13 @@ def build():
         for entry in expected():
             plates = {}
             for width, height in entry['sizes']:
+                grow_y, grow_x = entry['grow'][f'{width}x{height}']
                 data = base64.b64decode(page.evaluate(RENDER, [entry['uri'], round(width * SCALE), round(height * SCALE),
-                                                               entry['matte'], QUALITY]).split(',', 1)[1])
+                                                               entry['matte'], QUALITY, grow_x * SCALE, grow_y * SCALE]).split(',', 1)[1])
                 name = f"{Path(entry['svg']).stem}-{width}x{height}.jpg"
                 (PLATES / name).write_bytes(data)
-                plates[f'{width}x{height}'] = {'file': name, 'sha256': hashlib.sha256(data).hexdigest()}
+                plates[f'{width}x{height}'] = {'file': name, 'sha256': hashlib.sha256(data).hexdigest(),
+                                               'grow': [grow_y, grow_x]}
             manifest['backgrounds'].append({'svg': entry['svg'], 'svg_sha256': entry['svg_sha256'], 'matte': entry['matte'],
                                             'radius': entry['radius'], 'plates': plates})
         browser.close()
@@ -116,6 +128,8 @@ def check():
         if not plate or plate['svg_sha256'] != entry['svg_sha256'] or plate['radius'] != entry['radius']:
             return f"plates/ is out of date for {entry['svg']}"
         for size, item in plate['plates'].items():
+            if item.get('grow', [0, 0]) != entry['grow'].get(size):
+                return f"plates/{item['file']} is drawn for another background size"
             if hashlib.sha256((PLATES / item['file']).read_bytes()).hexdigest() != item['sha256']:
                 return f"plates/{item['file']} does not match its manifest"
     return 0

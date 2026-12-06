@@ -67,7 +67,7 @@ IDEALIZE = r"""() => document.querySelectorAll('.card').forEach(card => {
   if (getComputedStyle(inner).display !== 'flex' || inner.children.length !== 2) return;
   const blocks = [...inner.children].flatMap(column => [...column.childNodes]);
   inner.replaceChildren(...blocks);
-  inner.style.display = 'block'; inner.style.columnCount = '2'; inner.style.columnGap = '20px';
+  inner.style.display = 'block'; inner.style.columnCount = '2'; inner.style.columnGap = '12.5px';
 })"""
 
 FONTS = "() => [...document.querySelectorAll('.card')].map(c => parseFloat(getComputedStyle(c.querySelector('.content-inner')).fontSize))"

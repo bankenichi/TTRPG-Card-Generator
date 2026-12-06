@@ -2,6 +2,7 @@
 
     python tools/fit_guess_model.py            # survey the library and write fit_guess.json
     python tools/fit_guess_model.py --check    # survey it and report how well the current fit_guess.json guesses
+    ... --every N                              # survey every Nth page of 8 sheets only (a sample: faster)
 
 Every card is fitted as the exporters fit it (8 sheets a page), then laid out at every size the fit can choose, the
 way its search sees it (table columns released, a turned card upright). At each size fit_guess.js reports its
@@ -53,7 +54,8 @@ def survey():
         browser = playwright.chromium.launch(channel='chromium', headless=True)
         page = browser.new_context(viewport={'width': 816, 'height': 1056}, device_scale_factor=1).new_page()
         page.route('**/*', _answer_fonts)
-        for first in range(0, len(sheets), GROUP):
+        every = int(sys.argv[sys.argv.index('--every') + 1]) if '--every' in sys.argv else 1
+        for first in range(0, len(sheets), GROUP * every):
             page.set_content(head + ''.join(sheets[first:first + GROUP]) + tail, wait_until='load', timeout=120000)
             page.add_style_tag(content=PRINT_SHEET_CSS)
             page.evaluate(FIT_CARDS)

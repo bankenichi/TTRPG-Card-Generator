@@ -146,9 +146,16 @@ class GroupingContractTest(unittest.TestCase):
     # Changed again on 2026-11-30 for card backs built from layers (asked for by the user): a back is a
     # card whose background and emblem are chosen or uploaded separately (generate_backs_html, back_layers).
     # Front card markup did not change.
+    # Changed on 2026-12-06 (asked for and approved by the user, output/margins): more room for text on every card. The
+    # background's frame is grown to 2px inside the trim, the text padding is 8px (portrait) and 4 x 10px (landscape), the
+    # landscape columns are 12.5px apart, the header and footer keep inside the corner brackets, the divider sits 1px under
+    # the title beside the icon, the footer's lines are closer, a die column fits its numbers, a card's first heading
+    # starts at the top and table cells have 2px over and 1px under their text at 1.1 line spacing. The planner measures
+    # all of it, and a layout only too short for a table is tried with the table tightened or divided when that saves a
+    # card (Replicate Magic Item). Full library: 15,632 cards before, 14,744 after, no item with more cards.
     def test_layout_planner_is_frozen(self):
         text=Path(engine.__file__).with_name('card_layout.py').read_text(encoding='utf-8')
-        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'c7151e633216a733907e43d5dd916ffdb1da14e9751b0d3339a8239d68c5d07b')
+        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),'664f5b4ef4ff60ea8684cce8f229d3bfcd4271cb271b58c825a450bb73e01bcb')
 
     def test_engine_is_frozen_outside_item_grouping(self):
         # Changed on 2026-12-01 (asked for by the user): a card repeating another's title is dropped only when it
@@ -183,10 +190,12 @@ class GroupingContractTest(unittest.TestCase):
         # text (parser_decks.resolve_references); generate_html forgets the files it read for that once a category is made.
         # Changed on 2026-12-01 (asked for by the user): the deck script marks <html data-fitted> when its cards are fitted, for
         # the deck viewer to show a sheet only then. An attribute only: no pixel changes (SRD proof).
+        # Changed on 2026-12-06 for more room for text on every card (see test_layout_planner_is_frozen): the stylesheet,
+        # the fit script's header and divider, the divider inside the header, the footer rows and column_styles.
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'b60445c214ce6b8c286b7a6d1d84598d4ec9fe48b88be956e19e2dd7b081a5d0')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'8ec471f6c8649c55dd5636acaba112288eeda74e8918c45d4589c98497e93f81')
 
     def test_card_assembly_is_frozen(self):
         # Changed on 2026-12-01 (asked for by the user): the card loop reports how many items it has planned

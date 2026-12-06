@@ -57,9 +57,24 @@ _LINE_NORMAL = 1.362  # Open Sans 'line-height: normal'
 
 CARD_WIDTH = {'portrait': 240, 'landscape': 336}
 CARD_HEIGHT = {'portrait': 336, 'landscape': 240}
-PADDING = {'portrait': (16, 16), 'landscape': (6, 16)}  # vertical, horizontal
+PADDING = {'portrait': (8, 8), 'landscape': (4, 10)}  # vertical, horizontal
 BORDER = 3
-COLUMN_GAP = 20
+COLUMN_GAP = 12.5
+# The background is drawn larger than the card's inside, about its centre, so that
+# its frame line (18 of its 750 x 1050 units in) sits 2px inside the trim: px it
+# reaches past the inside on each side (vertical, horizontal). Chosen 2026-12-06.
+BACKGROUND_GROW = {'portrait': (3.79, 3.80), 'landscape': (2.08, 6.22)}
+# The header and footer keep inside the background's corner brackets: px above
+# the header and below the footer (inside the padding), and how far in from the
+# text's sides each is set.
+NEST = {'portrait': {'top': 5, 'bottom': 5, 'header_side': 5, 'footer_side': 6},
+        'landscape': {'top': 6, 'bottom': 6, 'header_side': 8, 'footer_side': 9}}
+FOOTER_LINE = 1.15  # line spacing of the footer
+# Table cells: line spacing, and padding above plus below the text (2px over, 1px
+# under: the text's own descender room keeps 2px or more clear under most lines).
+CELL_LINE, CELL_PADDING_Y, COMPACT_PADDING_Y = 1.10, 3.0, 2.0
+# Space between the title and the divider under it.
+DIVIDER_GAP = 1.0
 
 
 def font_sizes(smallest=READABLE_FONT):
@@ -364,11 +379,11 @@ class TableBlock:
     empty, top, bottom, heading, splittable = False, 0.0, 0.4, False, True
 
     def __init__(self, entry):
-        from card_engine import get_cell_text
+        from card_engine import column_styles, get_cell_text
         self.entry = entry
         name = clean_tags(entry.get('name') or entry.get('caption') or '').strip()
         self.caption = name if name and _measured_words(name, True, False) else None
-        styles = [str(style or '').split() for style in entry.get('colStyles', [])]
+        styles = [style.split() for style in column_styles(entry)]
         labels = entry.get('colLabels', [])
         self.header = [self._cell(clean_tags(str(label)), True) for label in labels] if labels else None
         self.rows = [[self._cell(get_cell_text(cell), False) for cell in _cells(row)]
@@ -380,7 +395,7 @@ class TableBlock:
         # Cells styled border-0 (monster ability tables) draw no rules.
         self.rule = 0.0 if self.columns and all(index < len(styles) and 'border-0' in styles[index]
                                                 for index in range(self.columns)) else 1.0
-        # Rows of a compact table carry 1px instead of 2px above and below.
+        # Rows of a compact table carry 1px above and below the text instead of 2px above and 1px below.
         self.compact = bool(entry.get('_compact'))
         self._pieces, self._cell_widths, self._lead = {}, {}, {}
 
@@ -444,14 +459,14 @@ class TableBlock:
         if cached is None:
             rows = self._measured(size)
             columns, fits = self._column_widths(rows, width)
-            line, inset = _TABLE_FONT * line_height(size), _CELL_PADDING + self.rule
+            line, inset = _TABLE_FONT * size * CELL_LINE, _CELL_PADDING + self.rule
             heights = []
             for row in rows:
                 lines = 1
                 for index, (widths, nowrap) in enumerate(row):
                     if not nowrap and index < len(columns):
                         lines = max(lines, count_lines(widths, max(columns[index] - inset, 1)))
-                heights.append(lines * line + (2.0 if self.compact else 4.0) + self.rule)
+                heights.append(lines * line + (COMPACT_PADDING_Y if self.compact else CELL_PADDING_Y) + self.rule)
             first = self.rule
             if self.caption:
                 first += max(count_lines(markup_widths(self.caption, size, True), width), 1) * line_height(size) + 0.4 * size
@@ -635,7 +650,6 @@ def pack(atoms, height, columns):
 
 
 # --- Card frame -------------------------------------------------------------
-_EM_SIZE = re.compile(r'font-size:\s*([0-9.]+)em')
 
 
 class Frame:
@@ -646,11 +660,8 @@ class Frame:
         self.title = {False: name, True: name + ' 8/8'}
         self.badge = badge
         self.meta = [text for text in (meta_left, meta_right) if text]
-        self.footer = []
-        for texts, margin in footer_rows:
-            # Some prices use an enlarged symbol, which makes that row taller.
-            enlarged = max([1.0] + [float(value) for text in texts for value in _EM_SIZE.findall(str(text))])
-            self.footer.append(([str(text) for text in texts if text], enlarged, margin))
+        # An enlarged price symbol does not make its row taller (the stylesheet gives it no line height).
+        self.footer = [([str(text) for text in texts if text], margin) for texts, margin in footer_rows]
         self._room, self._usable = {}, {}
 
     @staticmethod
@@ -660,22 +671,24 @@ class Frame:
 
     def height(self, layout, size, split):
         """Height in px of everything on the card that is not rules text."""
+        nest = NEST[layout]
         ratio = shrink_ratio(size)
         width = content_width(layout)
         icon = max(size * 2.9, 12)
         title_size = max(size * 1.04, 7)
         small = max(size * 0.70, SMALL_PRINT)
-        box = width - icon - max(size, 2)
+        box = width - 2 * nest['header_side'] - icon - max(size, 2)
         title_room = max(box - 8 - markup_width(self.badge, title_size, True, True), title_size)
         title_lines = max(count_lines(markup_widths(self.title[split], title_size, True, True), title_room), 1)
         title_box = (title_lines * title_size * round(0.95 + ratio * 0.15, 2) + round(ratio * 4, 1)
                      + self._row_lines(self.meta, small, box) * small * _LINE_NORMAL)
-        header = max(icon, title_box) + round(ratio * 2, 1)
-        divider = round(3 + ratio * 7, 1) + 2 * round(0.5 + ratio * 5.5, 1)
-        footer = 7.0  # 6px padding and a 1px rule, present even when empty
-        for spans, enlarged, margin in self.footer:
-            footer += self._row_lines(spans, small, width) * small * _LINE_NORMAL * enlarged + margin
-        return header + divider + footer
+        # The divider and its lower margin sit under the title, beside the icon where it reaches that low.
+        divider = DIVIDER_GAP + round(3 + ratio * 7, 1) + round(0.5 + ratio * 5.5, 1)
+        header = max(icon, title_box + divider)
+        footer = 3.0  # 2px padding and a 1px rule, present even when empty
+        for spans, margin in self.footer:
+            footer += self._row_lines(spans, small, width - 2 * nest['footer_side']) * small * FOOTER_LINE + margin
+        return nest['top'] + header + footer + nest['bottom']
 
     def room(self, layout, size, split):
         """Height of the rules text area at `size`; `split` cards carry a part number."""
@@ -921,13 +934,15 @@ def _layout_rules(item, entries, content):
 
 
 def _choose(content, frame, rules, sizes):
-    """Pick the layout: (everything fits, cards, layout, columns).
+    """Pick the layout: ((everything fits, cards, layout, columns) or None, whether a layout may need fewer cards).
 
     1. Fewest cards at the readable size wins.
     2. Among those, portrait wins if it fits at the standard size.
     3. Otherwise the layout that prints largest; two columns on a tie.
     A layout too narrow for a table ranks below one that is only too short:
     a tall table can be tightened or divided, a wide one cannot be narrowed.
+    The second value says that a layout only too short for a table would need
+    fewer cards than the choice if its tables were whole: see plan_item.
     """
     forced, has_table, wide_option = rules
     floor = sizes[-1]
@@ -940,7 +955,7 @@ def _choose(content, frame, rules, sizes):
         return results[option]
 
     if forced is not None and measure(forced)[0]:
-        return (True, measure(forced)[2]) + forced
+        return (True, measure(forced)[2]) + forced, False
     options = [TWO_COLUMN, PORTRAIT] + ([WIDE] if wide_option or forced == WIDE else [])
     for option in options:
         measure(option)
@@ -950,26 +965,28 @@ def _choose(content, frame, rules, sizes):
         measure(WIDE)
     fitting = [option for option in options if results[option][0]]
     if not fitting:
-        return None  # a table is too tall or too wide everywhere: see _fit_tables
+        return None, False  # a table is too tall or too wide everywhere: see _fit_tables
     fewest = min(results[option][2] for option in fitting)
+    shorter = any(results[option][1] and not results[option][0] and results[option][2] < fewest for option in options)
     fitting = [option for option in fitting if results[option][2] == fewest]
     if PORTRAIT in fitting and (len(fitting) == 1 or fits_cards(content, frame, 'portrait', 1, PORTRAIT_FONT, fewest)):
-        return (True, fewest) + PORTRAIT
+        return (True, fewest) + PORTRAIT, shorter
     if len(fitting) > 1:
         fonts = {option: best_font(content, frame, option[0], option[1], fewest, sizes) or floor for option in fitting}
         largest = max(fonts.values())
         fitting = [option for option in fitting if fonts[option] == largest]
-    return (True, fewest) + fitting[0]
+    return (True, fewest) + fitting[0], shorter
 
 
-def _fit_tables(entries, frame, forced, sizes, shared=None):
+def _fit_tables(entries, frame, forced, sizes, shared=None, fewest=False):
     """Lay out an item whose tables no layout holds whole.
 
     Every layout is tried on its own copy: the tables too tall for a column
     first get tighter rows, and only if that is not enough are they divided,
     each part repeating the column headers. Returns (content, fits, cards,
     layout, columns) for the layout that keeps tables whole if any does, then
-    needs the fewest cards, then prints largest.
+    needs the fewest cards, then prints largest; with `fewest`, the one that
+    needs the fewest cards, then keeps tables whole.
     """
     floor = sizes[-1]
     best = None
@@ -982,7 +999,8 @@ def _fit_tables(entries, frame, forced, sizes, shared=None):
         if not whole and content.divide_tables(width, floor, limit):
             cards, fits, width_fits = cards_needed(content, frame, option[0], option[1], floor)
         font = best_font(content, frame, option[0], option[1], cards, sizes) or 0.0
-        key = (width_fits, fits, whole, option == forced, -cards, font)
+        key = ((width_fits, fits, option == forced, -cards, whole, font) if fewest else
+               (width_fits, fits, whole, option == forced, -cards, font))
         if best is None or key > best[0]:
             best = (key, content, fits and width_fits, cards) + option
     return best[1:]
@@ -1015,11 +1033,17 @@ def plan_item(item, entries, footer_rows, readable=None):
     content = Content([_block(entry, shared) for entry in entries])
     frame = frame_for(item, footer_rows)
     rules = _layout_rules(item, entries, content)
-    choice = _choose(content, frame, rules, sizes)
+    choice, shorter = _choose(content, frame, rules, sizes)
     if choice is None:
         content, fits, cards, layout, columns = _fit_tables(entries, frame, rules[0], sizes, shared)
     else:
         fits, cards, layout, columns = choice
+        if shorter:
+            # A layout only too short for a table may need fewer cards once that table has tighter rows or is
+            # divided: a card saved is worth more than a table kept whole (Replicate Magic Item: 3 cards, not 4).
+            tried = _fit_tables(entries, frame, rules[0], sizes, shared, fewest=True)
+            if tried[1] and tried[2] < cards:
+                content, fits, cards, layout, columns = tried
     if cards == 1:
         plan = Plan(layout, columns, [[block.entry for block in content.blocks]], None, frame)
     else:
