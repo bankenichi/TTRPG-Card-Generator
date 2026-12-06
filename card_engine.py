@@ -457,8 +457,10 @@ def table_rows(entry):
 
 
 def column_styles(entry):
-    """A table's column classes. A col-2 column (a sixth of the table) whose every cell is short, as a die
-    roll's is, is made auto-w instead: as wide as its contents, the rest of the row going to the text."""
+    """A table's column classes. The source marks narrow columns col-2, a sixth of the table. One whose every
+    cell is short, as a die roll's is, is made auto-w: as wide as its contents, the rest of the row going to
+    the text. Any other is sized by the browser like an unmarked column: a fixed sixth wrapped a long header
+    such as "1d100 (13-Card Deck)" onto three lines beside a short column that took all the room."""
     styles = [str(style or '') for style in entry.get('colStyles', [])]
     labels, rows = entry.get('colLabels', []), table_rows(entry)
     for index, style in enumerate(styles):
@@ -467,8 +469,9 @@ def column_styles(entry):
             continue
         texts = ([clean_tags(str(labels[index]))] if index < len(labels) else []) + [
             get_cell_text(row[index]) for row in rows if index < len(row)]
-        if all(len(text) < 10 for text in texts):
-            styles[index] = ' '.join('auto-w' if name == 'col-2' else name for name in classes)
+        short = all(len(text) < 10 for text in texts)
+        styles[index] = ' '.join(name for name in ('auto-w' if name == 'col-2' and short else name for name in classes)
+                                 if name != 'col-2')
     return styles
 
 # Entries that name an option whose rules are printed elsewhere, and the key

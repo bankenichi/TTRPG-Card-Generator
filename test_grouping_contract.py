@@ -192,10 +192,12 @@ class GroupingContractTest(unittest.TestCase):
         # the deck viewer to show a sheet only then. An attribute only: no pixel changes (SRD proof).
         # Changed on 2026-12-06 for more room for text on every card (see test_layout_planner_is_frozen): the stylesheet,
         # the fit script's header and divider, the divider inside the header, the footer rows and column_styles.
+        # Then (2026-12-06, asked for by the user) column_styles no longer pins a col-2 column to a sixth of the table: a long
+        # header such as "1d100 (13-Card Deck)" wrapped onto three lines. Full library 14,760 -> 14,742 cards, none more.
         text=Path(engine.__file__).read_text(encoding='utf-8')
         start=text.index('    # Only entities routed to the items parser')
         end=text.index('    seen_titles, final_list = set(), []',start)
-        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'8ec471f6c8649c55dd5636acaba112288eeda74e8918c45d4589c98497e93f81')
+        self.assertEqual(hashlib.sha256((text[:start]+text[end:]).encode()).hexdigest(),'14864342cfffb1bc7857814d32ba136ca289d00a7e0fcfeeb1eac85529bb8083')
 
     def test_card_assembly_is_frozen(self):
         # Changed on 2026-12-01 (asked for by the user): the card loop reports how many items it has planned
