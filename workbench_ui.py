@@ -28,8 +28,10 @@ def _shell(text):
 
 
 def _render(template, config, script):
+    # The workbench and the viewer share the store of fitted sheets (sheet_cache.js).
+    shared = _read('sheet_cache.js') + chr(10) if script in ('workbench.js', 'viewer.js') else ''
     return (_shell(_read(template))
-            .replace('__BOOTSTRAP__', _json(config)).replace('__SCRIPT__', _read(script)))
+            .replace('__BOOTSTRAP__', _json(config)).replace('__SCRIPT__', shared + _read(script)))
 
 
 def render_workbench(datasets_json, svg_options_json, platform='desktop', pdf_export_enabled=True):
