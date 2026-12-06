@@ -26,8 +26,14 @@ This tool is designed to run on **Windows** and requires an active internet conn
 1. Download **`install.bat`** and run it.
 2. The installer will set up a portable Python environment, PDF dependencies, and a pinned Chromium renderer in `pdf-browser/`. Existing user Python packages are excluded. Initial setup requires additional download space for Chromium.
 3. Once finished, it will launch the **TTRPG Card Generator Setup**.
-4. Choose **Use included SRD 5.2.1** for the included default library, or provide a custom Git URL or ZIP archive. Existing installed libraries are kept unless you choose to replace them. See [Included SRD details](docs/SRD-DOWNLOAD.md).
+4. Choose **Use included SRD 5.2.1** for the included default library, or provide a custom Git URL or ZIP archive of a compatible JSON library. Existing installed libraries are kept unless you choose to replace them. See [Included SRD details](docs/SRD-DOWNLOAD.md).
 5. Use **`launch.bat`** anytime to start the generator.
+
+##  Data libraries
+
+The included library is the [SRD 5.2.1 repository](https://github.com/bankenichi/srd-5.2.1): the System Reference Document 5.2.1 (2024 rules) as structured JSON under CC BY 4.0. Its [release](https://github.com/bankenichi/srd-5.2.1/releases/tag/srd-5.2.1-r1) also offers the data as a standalone ZIP.
+
+Any other JSON library with the same layout works too: a `data/` folder with `class/` and `spells/` subfolders, plus the other category files you want cards for. Use the SRD repository as the reference for file names and record fields. Homebrew you write yourself, or a library you have the rights to use, can be imported the same way through a Git URL or ZIP archive.
 
 ##  How to Use
 

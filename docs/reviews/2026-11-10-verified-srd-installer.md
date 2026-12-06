@@ -1,7 +1,7 @@
 # SRD download delivery
 
-The pruned fork and its data-only release are published:
-<https://github.com/bankenichi/5etools-srd/releases/tag/srd-5.2.1-r1>.
+The SRD data and its data-only release are published:
+<https://github.com/bankenichi/srd-5.2.1/releases/tag/srd-5.2.1-r1>.
 Both app setup flows now offer the pinned SRD download first. Existing installed
 libraries are not switched automatically; custom repository/ZIP choices remain.
 Desktop manual SRD imports skip prerelease enrichment as well.
