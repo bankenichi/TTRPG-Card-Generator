@@ -182,7 +182,9 @@ RASTER_BACKGROUNDS = r"""async ([known, plates]) => {
   for (const card of document.querySelectorAll('.card'))
     targets.push({element: card, uri: source(getComputedStyle(card, '::before').backgroundImage), width: card.clientWidth, height: card.clientHeight,
                   under: getComputedStyle(card).backgroundColor,
-                  rules: (name, image, radius) => [`.card.${name}{--bg-uri:url("${image}") !important}`].concat(
+                  // A plate is cut to the card's inside already (the artwork as grown): it fills the inside exactly.
+                  rules: (name, image, radius, plate) => [`.card.${name}{--bg-uri:url("${image}") !important}`].concat(
+                    plate ? [`.card.${name}::before{top:0;left:0;right:0;bottom:0}`] : [],
                     radius ? [`.card.${name}::before{${clip(radius)}}`] : [])});
   for (const back of document.querySelectorAll('.card-back'))
     targets.push({element: back, uri: source(getComputedStyle(back).backgroundImage), width: back.clientWidth, height: back.clientHeight,
@@ -224,7 +226,7 @@ RASTER_BACKGROUNDS = r"""async ([known, plates]) => {
     let name = state.classes[kind + key];
     if (!name) {
       name = state.classes[kind + key] = 'raster-background-' + Object.keys(state.classes).length;
-      for (const rule of target.rules(name, bitmap, radius)) state.style.sheet.insertRule(rule, state.style.sheet.cssRules.length);
+      for (const rule of target.rules(name, bitmap, radius, !!plate)) state.style.sheet.insertRule(rule, state.style.sheet.cssRules.length);
     }
     if (!state.ready[key]) {
       // The bitmap has to be decoded before the sheet prints.

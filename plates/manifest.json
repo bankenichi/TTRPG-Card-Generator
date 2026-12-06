@@ -10,7 +10,11 @@
       "plates": {
         "234x330": {
           "file": "card-back-2-234x330.jpg",
-          "sha256": "4a09f6ca6a39896845355a80ebd838b94a28f66632d095aa0b8541e16603ce9e"
+          "sha256": "4a09f6ca6a39896845355a80ebd838b94a28f66632d095aa0b8541e16603ce9e",
+          "grow": [
+            0,
+            0
+          ]
         }
       }
     },
@@ -22,7 +26,11 @@
       "plates": {
         "234x330": {
           "file": "card-back-3-234x330.jpg",
-          "sha256": "d7c5d58236b4355bd4cdb87c1bcee0db5fcdcf6cdab59a119e10489af0b84402"
+          "sha256": "d7c5d58236b4355bd4cdb87c1bcee0db5fcdcf6cdab59a119e10489af0b84402",
+          "grow": [
+            0,
+            0
+          ]
         }
       }
     },
@@ -34,7 +42,11 @@
       "plates": {
         "234x330": {
           "file": "card-back-234x330.jpg",
-          "sha256": "4384f6ab891ee82f490717439d361288bfc4d562d73bfd183d588048c2749db0"
+          "sha256": "4384f6ab891ee82f490717439d361288bfc4d562d73bfd183d588048c2749db0",
+          "grow": [
+            0,
+            0
+          ]
         }
       }
     },
@@ -46,11 +58,19 @@
       "plates": {
         "234x330": {
           "file": "parchment-background-2-234x330.jpg",
-          "sha256": "ec94d7d916f8af68870946d861a09a21c4dfb3029248a7df30023c5efd8be0a0"
+          "sha256": "64b20eafe1271ebe65d57eb81d54ec527666154c7e5df37cf2fa7cb01460780f",
+          "grow": [
+            3.79,
+            3.8
+          ]
         },
         "330x234": {
           "file": "parchment-background-2-330x234.jpg",
-          "sha256": "d0ba258a00a615c3d122d2fbf9cf525e7e2fa433066619dc2bc665ab006d46a0"
+          "sha256": "8bb0bb3ea1028c18cd15d35261552be7b1f8e478f7f7f164a9515fbe731ec845",
+          "grow": [
+            2.08,
+            6.22
+          ]
         }
       }
     },
@@ -62,11 +82,19 @@
       "plates": {
         "234x330": {
           "file": "parchment-background-3-234x330.jpg",
-          "sha256": "7c86ec09feb8c268c60ca9466899503b47d0f1cdde00e3f2faec89414f33f26d"
+          "sha256": "eceeb0a3807bd48522163517a0f07ea7c1749dafb50d36a2c6a120e43cf7aaa8",
+          "grow": [
+            3.79,
+            3.8
+          ]
         },
         "330x234": {
           "file": "parchment-background-3-330x234.jpg",
-          "sha256": "edffbe9216a9d728ddcca29a1c2e45100b4600bc12c14f02f8676d53710f619d"
+          "sha256": "d62068db15e8de0464e047145999ca3bb455a4294eb9af6eaf0b0b2a5b5f5a2d",
+          "grow": [
+            2.08,
+            6.22
+          ]
         }
       }
     },
@@ -78,11 +106,19 @@
       "plates": {
         "234x330": {
           "file": "parchment-background-234x330.jpg",
-          "sha256": "23859850c7acdfec071a7e42d4b31ac7c6d125a4bdbd8876d9d194ea93e1fa31"
+          "sha256": "76c5cfa06c5880ead9a219ed8edb3452a33cbf33c9e94a430e1a09d0f079ecba",
+          "grow": [
+            3.79,
+            3.8
+          ]
         },
         "330x234": {
           "file": "parchment-background-330x234.jpg",
-          "sha256": "57d794f8685427dc1db3a3b66ff371202e62f8752cfc8d811de0cf9021dbe00b"
+          "sha256": "5383d644a299f609ce1941c605a38e842829262cabedc24579fbaab97851c39c",
+          "grow": [
+            2.08,
+            6.22
+          ]
         }
       }
     }
