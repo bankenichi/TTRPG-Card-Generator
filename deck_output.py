@@ -233,8 +233,11 @@ def write_batches(path, sheets_per_batch=BATCH_SHEETS, platform='desktop', text=
             target.write(head + share(sheet) + tail)
         if progress is not None and (number % 20 == 0 or number == len(sheets)):
             progress(number, len(sheets))
+    # 'deck': this deck's own token, new each time it is written: the viewer keeps fitted sheets by it (ui/sheet_cache.js),
+    # so a sheet of an older deck under the same file name is never shown for a new one.
+    import uuid
     manifest = {'files': [p.name for p in paths], 'sheet_count': len(sheets),
-                'kind': 'Backs' if path.stem.endswith('Backs') else 'Cards', 'platform': platform}
+                'kind': 'Backs' if path.stem.endswith('Backs') else 'Cards', 'platform': platform, 'deck': uuid.uuid4().hex}
     # The viewer finds cards by their text through the app's server (search_deck).
     manifest['search'] = manifest['kind'] == 'Cards'
     path.with_suffix('.manifest.json').write_text(json.dumps(manifest), encoding='utf-8')

@@ -18,3 +18,4 @@ install.lock
 /git-portable/
 /PortableGit.7z.exe
 .catalog-options.json
+Custom_Deck_Cards*.manifest.json

@@ -251,6 +251,38 @@
     const result=type.includes('application/json')?await response.json():{error:(await response.text()).replace(/<[^>]*>/g,' ').trim()};
     if(!response.ok||result.error)throw new Error(result.error||'The request could not be completed.');return result;
   }
+  // As soon as a deck is made, the sheets a reader opens first (the deck's first, each category's first) are fitted one
+  // at a time in an unseen frame and kept (SheetCache), so the viewer shows them at once. A new deck or an export stops it.
+  let prefitRun=0;
+  async function prefit(result){
+    const run=++prefitRun;
+    if(!result||!result.deck||!result.preview||typeof SheetCache==='undefined')return;
+    SheetCache.trim(result.deck);
+    const stem=result.preview.replace(/^.*\//,'').replace(/\.html$/,''),base=new URL(result.preview,location.href);
+    const sheets=[...new Set([1,...(result.categories||[]).map(category=>category.first_sheet)])]
+      .filter(number=>number>=1&&number<=result.sheet_count).slice(0,24);
+    for(const number of sheets){
+      if(run!==prefitRun)return;
+      const file=`${stem}_sheet_${String(number).padStart(4,'0')}.html`;
+      if(await SheetCache.has(file,result.deck))continue;
+      const frame=document.createElement('iframe');frame.setAttribute('aria-hidden','true');frame.tabIndex=-1;
+      // On the screen but unseen: the browser puts off a frame that is off it.
+      frame.style.cssText='position:fixed;left:0;top:0;width:856px;height:1096px;border:0;opacity:0;pointer-events:none;z-index:-1';
+      const fitted=new Promise(resolve=>{
+        frame.addEventListener('load',()=>{
+          const root=frame.contentDocument&&frame.contentDocument.documentElement;
+          if(!root)return resolve(false);
+          if(root.dataset.fitted)return resolve(true);
+          const watch=new MutationObserver(()=>{if(root.dataset.fitted){watch.disconnect();resolve(true);}});
+          watch.observe(root,{attributes:true,attributeFilter:['data-fitted']});
+        });
+        setTimeout(()=>resolve(false),30000);
+      });
+      frame.src=new URL(file,base).href;document.body.append(frame);
+      if(await fitted&&run===prefitRun){try{await SheetCache.put(file,result.deck,SheetCache.capture(frame));}catch(e){}}
+      frame.remove();
+    }
+  }
   // The deck last made in this tab. Opening the viewer leaves this page (in the app, in the same view), and Back loads
   // it afresh: the deck is shown again from here. Kept for this tab only (sessionStorage).
   const deckKey='ttrpg.lastDeck.v1';
@@ -258,9 +290,10 @@
     $('result-panel').hidden=false;$('result-title').textContent=`${result.card_count.toLocaleString()} cards, ready to deal.`;
     $('result-detail').textContent=`${result.item_count.toLocaleString()} entries · ${result.sheet_count.toLocaleString()} sheets · Letter paper`;
     $('preview-link').href=result.preview;$('summary-open').href=result.preview;$('result-types').replaceChildren();
-    generatedSignature=signature;renderCategories(result);
+    generatedSignature=signature;renderCategories(result);prefit(result);
   }
   async function generate(kind) {
+    prefitRun++;
     if(kind==='Cards')try{sessionStorage.removeItem(deckKey);}catch(_){}
     if(generating)return;
     const payload=buildPayload(kind);if(kind==='Cards'&&!payload.datasets.length){setStatus('Select at least one content category.');return;}
@@ -293,6 +326,7 @@
     } catch(error){clearInterval(ticker);setStatus(error.message,true);activity(error.message,{error:true,timeout:7000});}finally{clearInterval(ticker);generating=false;renderSummary();}
   }
   async function exportPdf(kind) {
+    prefitRun++;                 // the export has the device to itself
     if(exporting){setStatus('A PDF export is already in progress.');return;}
     exporting=true;pdfResult=null;$('export-panel').hidden=false;$('pdf-download').hidden=true;$('pdf-share').hidden=true;$('pdf-print').hidden=true;$('export-heading').textContent='Preparing your PDF';$('export-message').textContent=config.platform==='android'?'Keep the app open while the PDF is created.':'You can keep this window open while the PDF is created.';$('export-progress').removeAttribute('value');
     $('export-cards').disabled=true;$('export-backs').disabled=true;$('summary-export').disabled=true;

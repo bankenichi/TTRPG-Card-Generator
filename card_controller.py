@@ -218,6 +218,7 @@ class GeneratorRequestHandler(LocalRequestHandler):
                 
                 if 'application/json' in self.headers.get('Accept', ''):
                     self.send_json({**result, 'sheet_count': manifest['sheet_count'] if manifest else 0,
+                                    'deck': manifest.get('deck') if manifest else None,
                                     'preview': '/' + output_filename, 'kind': 'Cards'})
                     return
                 self.send_response(200)
@@ -264,7 +265,8 @@ class GeneratorRequestHandler(LocalRequestHandler):
                 manifest = write_batches(os.path.join(SCRIPT_DIR, output_filename))
                 if 'application/json' in self.headers.get('Accept', ''):
                     self.send_json({'card_count': 9, 'item_count': 9, 'type_counts': {},
-                                    'sheet_count': manifest['sheet_count'], 'preview': '/' + output_filename, 'kind': 'Backs'})
+                                    'sheet_count': manifest['sheet_count'], 'deck': manifest.get('deck'),
+                                    'preview': '/' + output_filename, 'kind': 'Backs'})
                     return
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/html; charset=utf-8')

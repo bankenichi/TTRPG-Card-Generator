@@ -18,7 +18,18 @@
     const surfaceOf=index=>holders[index].querySelector('.sheet-surface');
     const loading=wanted.some(index=>surfaceOf(index).querySelector('iframe')&&!surfaceOf(index).classList.contains('loaded'));
     const next=wanted.filter(index=>!surfaceOf(index).querySelector('iframe')).sort((a,b)=>onScreen(b)-onScreen(a)||wanted.indexOf(a)-wanted.indexOf(b))[0];
-    if(!loading&&next!==undefined){const surface=surfaceOf(next),frame=document.createElement('iframe');frame.className='sheet-frame';frame.title=`Sheet ${next+1}`;frame.tabIndex=-1;frame.addEventListener('load',()=>reveal(frame,surface));frame.src=config.files[next];surface.append(frame);}
+    if(!loading&&next!==undefined){
+      const surface=surfaceOf(next),frame=document.createElement('iframe'),file=config.files[next];
+      frame.className='sheet-frame';frame.title=`Sheet ${next+1}`;frame.tabIndex=-1;surface.append(frame);
+      // A sheet fitted before (the workbench fits the first ones as soon as the deck is made) is shown from the store at
+      // once; any other loads, fits its cards, and is kept for next time.
+      SheetCache.get(file,config.deck).then(fitted=>{
+        if(!frame.isConnected)return;
+        const loaded=handler=>frame.addEventListener('load',()=>{if(frame.contentDocument&&frame.contentDocument.URL!=='about:blank')handler();});
+        if(fitted){loaded(()=>showFitted(frame,surface));frame.srcdoc=fitted;}
+        else{loaded(()=>reveal(frame,surface,file));frame.src=file;}
+      });
+    }
     // The sheet that fills most of the screen below the toolbar.
     const top=document.querySelector('.viewer-toolbar').getBoundingClientRect().bottom,seen=index=>{const r=holders[index].getBoundingClientRect();return Math.min(r.bottom,innerHeight)-Math.max(r.top,top);};
     const visible=wanted.filter(index=>seen(index)>0).sort((a,b)=>seen(b)-seen(a))[0];
@@ -29,11 +40,15 @@
   let place=null;
   // A sheet is shown once its cards are fitted: its script marks <html data-fitted> when done (before, the text showed at
   // full size for a moment, then snapped to its size). A sheet written before it said so is shown as soon as it loads.
-  function reveal(frame,surface){
-    const show=()=>{if(!surface.classList.contains('loaded')){surface.classList.add('loaded');sync();}};let root=null;
+  function showSheet(surface){if(!surface.classList.contains('loaded')){surface.classList.add('loaded');sync();}}
+  // A sheet from the store is fitted already: it is shown once its fonts are in.
+  async function showFitted(frame,surface){try{await frame.contentDocument.fonts.ready;}catch(e){}showSheet(surface);}
+  function reveal(frame,surface,file){
+    const show=()=>showSheet(surface);let root=null;
     try{const doc=frame.contentDocument;root=doc&&[...doc.scripts].some(s=>s.textContent.includes('dataset.fitted'))?doc.documentElement:null;}catch(e){}
-    if(!root||root.dataset.fitted){show();return;}
-    const watch=new MutationObserver(()=>{if(root.dataset.fitted){watch.disconnect();show();}});
+    if(!root||root.dataset.fitted){if(root)keep();show();return;}
+    function keep(){try{SheetCache.put(file,config.deck,SheetCache.capture(frame));}catch(e){}}
+    const watch=new MutationObserver(()=>{if(root.dataset.fitted){watch.disconnect();keep();show();}});
     watch.observe(root,{attributes:true,attributeFilter:['data-fitted']});
     setTimeout(()=>{watch.disconnect();show();},15000);           // never left hidden
   }
