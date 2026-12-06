@@ -12,6 +12,9 @@ The package contains 2,136 SRD records plus its manifest, README, attribution
 and data license. No external database, repository URL or upstream metadata is
 included. Official SRD source citations and attribution are retained.
 
+The reviewed data, its build tools and a standalone ZIP release are public at
+<https://github.com/bankenichi/srd-5.2.1>.
+
 To reproduce the bundle from reviewed data, use
 `tools/package_bundled_srd.py --source <reviewed-data-folder> --out <archive.zip>`
 in the desktop repository. It copies game data without changing any bytes.
