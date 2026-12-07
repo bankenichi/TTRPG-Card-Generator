@@ -1,4 +1,4 @@
-"""Locate a 5eTools-shaped data tree under generators/ by structure, not folder name.
+"""Locate a library data tree under generators/ by structure, not folder name.
 
 A tree is ready when it contains ``data/class`` and ``data/spells`` (the same
 signal the launcher has always used). Discovery order:
@@ -9,7 +9,7 @@ signal the launcher has always used). Discovery order:
 
 ``datasets.json`` keeps canonical paths under ``generators/data/...``. Call
 ``resolve_dataset_path`` (or ``remap_dataset_catalog``) so those paths land on
-whichever ready folder was found — e.g. ``generators/5etools/data/skills.json``.
+whichever ready folder was found — e.g. ``generators/my-library/data/skills.json``.
 """
 
 import os
@@ -22,8 +22,8 @@ CANONICAL_DATA_PREFIX = "generators/data"
 SKIP_CHILD_NAMES = {"temp_zip"}
 
 
-def _has_5etools_shape(root):
-    """True if *root* contains the 5eTools ``data/class`` and ``data/spells`` dirs."""
+def _has_library_shape(root):
+    """True if *root* contains the library's ``data/class`` and ``data/spells`` dirs."""
     return (
         os.path.isdir(os.path.join(root, "data", "class"))
         and os.path.isdir(os.path.join(root, "data", "spells"))
@@ -34,7 +34,7 @@ def discover_data_root(generators_dir=None):
     """Return the preferred ready data root, or None if none is present."""
     generators_dir = generators_dir if generators_dir is not None else GENERATORS_DIR
     default_dir = os.path.join(generators_dir, DEFAULT_DATA_DIRNAME)
-    if _has_5etools_shape(default_dir):
+    if _has_library_shape(default_dir):
         return default_dir
     if not os.path.isdir(generators_dir):
         return None
@@ -42,7 +42,7 @@ def discover_data_root(generators_dir=None):
         if name in SKIP_CHILD_NAMES or name.startswith("."):
             continue
         path = os.path.join(generators_dir, name)
-        if os.path.isdir(path) and _has_5etools_shape(path):
+        if os.path.isdir(path) and _has_library_shape(path):
             return path
     return None
 

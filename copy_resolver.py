@@ -1,4 +1,4 @@
-"""Apply 5etools copy modifications to data, shared by loading and prerelease sync."""
+"""Apply the data's _copy modifications, shared by loading and prerelease sync."""
 import copy
 import math
 import re

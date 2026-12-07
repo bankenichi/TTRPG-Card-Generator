@@ -1,4 +1,4 @@
-"""Smoke tests for 5eTools data-root discovery and dataset path resolution."""
+"""Smoke tests for library data-root discovery and dataset path resolution."""
 
 import json
 import os
@@ -23,38 +23,38 @@ class DataPathsTest(unittest.TestCase):
     def test_prefers_generators_data_when_ready(self):
         with tempfile.TemporaryDirectory() as tmp:
             _ready_tree(os.path.join(tmp, "data"))
-            _ready_tree(os.path.join(tmp, "5etools"))
+            _ready_tree(os.path.join(tmp, "my-library"))
             self.assertEqual(
                 data_paths.discover_data_root(tmp),
                 os.path.join(tmp, "data"),
             )
 
-    def test_discovers_5etools_child_when_data_missing(self):
+    def test_discovers_library_child_when_data_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
-            _ready_tree(os.path.join(tmp, "5etools"))
+            _ready_tree(os.path.join(tmp, "my-library"))
             os.makedirs(os.path.join(tmp, "aaa_incomplete", "data"), exist_ok=True)
             self.assertEqual(
                 data_paths.discover_data_root(tmp),
-                os.path.join(tmp, "5etools"),
+                os.path.join(tmp, "my-library"),
             )
             self.assertTrue(data_paths.is_data_ready(tmp))
 
     def test_incomplete_default_data_does_not_win(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, "data", "data"), exist_ok=True)
-            _ready_tree(os.path.join(tmp, "5etools"))
+            _ready_tree(os.path.join(tmp, "my-library"))
             self.assertEqual(
                 data_paths.discover_data_root(tmp),
-                os.path.join(tmp, "5etools"),
+                os.path.join(tmp, "my-library"),
             )
 
     def test_first_alphabetical_ready_child(self):
         with tempfile.TemporaryDirectory() as tmp:
             _ready_tree(os.path.join(tmp, "zeta"))
-            _ready_tree(os.path.join(tmp, "5etools"))
+            _ready_tree(os.path.join(tmp, "my-library"))
             self.assertEqual(
                 data_paths.discover_data_root(tmp),
-                os.path.join(tmp, "5etools"),
+                os.path.join(tmp, "my-library"),
             )
 
     def test_skips_temp_zip_and_hidden(self):
@@ -63,9 +63,9 @@ class DataPathsTest(unittest.TestCase):
             _ready_tree(os.path.join(tmp, ".hidden"))
             self.assertIsNone(data_paths.discover_data_root(tmp))
 
-    def test_skills_path_resolves_under_5etools(self):
+    def test_skills_path_resolves_under_library(self):
         with tempfile.TemporaryDirectory() as tmp:
-            tree = os.path.join(tmp, "5etools")
+            tree = os.path.join(tmp, "my-library")
             _ready_tree(tree)
             skills = os.path.join(tree, "data", "skills.json")
             with open(skills, "w", encoding="utf-8") as f:
@@ -82,11 +82,11 @@ class DataPathsTest(unittest.TestCase):
                 generators_dir=tmp,
                 script_dir=tmp,
             )
-            self.assertEqual(rel.replace("\\", "/"), "5etools/data/skills.json")
+            self.assertEqual(rel.replace("\\", "/"), "my-library/data/skills.json")
 
     def test_remap_catalog_and_http_translate(self):
         with tempfile.TemporaryDirectory() as tmp:
-            tree = os.path.join(tmp, "5etools")
+            tree = os.path.join(tmp, "my-library")
             _ready_tree(tree)
             skills = os.path.join(tree, "data", "skills.json")
             with open(skills, "w", encoding="utf-8") as f:
@@ -97,8 +97,8 @@ class DataPathsTest(unittest.TestCase):
                 "Spells": {"file": ["generators/data/data/spells/index.json"], "filters": {}},
             }
             remap_dataset_catalog(catalog, generators_dir=tmp, script_dir=tmp)
-            self.assertEqual(catalog["Skills"]["file"], "5etools/data/skills.json")
-            self.assertEqual(catalog["Spells"]["file"], ["5etools/data/spells/index.json"])
+            self.assertEqual(catalog["Skills"]["file"], "my-library/data/skills.json")
+            self.assertEqual(catalog["Spells"]["file"], ["my-library/data/spells/index.json"])
 
             missing = os.path.join(tmp, "generators", "data", "data", "skills.json")
             mapped = translate_served_path(
@@ -108,11 +108,11 @@ class DataPathsTest(unittest.TestCase):
             )
             self.assertEqual(os.path.normpath(mapped), os.path.normpath(skills))
 
-    def test_engine_loads_skills_from_5etools_tree(self):
+    def test_engine_loads_skills_from_library_tree(self):
         from card_engine import get_dataset_items
 
         with tempfile.TemporaryDirectory() as tmp:
-            tree = os.path.join(tmp, "5etools")
+            tree = os.path.join(tmp, "my-library")
             _ready_tree(tree)
             skills = os.path.join(tree, "data", "skills.json")
             with open(skills, "w", encoding="utf-8") as f:

@@ -152,9 +152,11 @@ def _remove_finished_jobs(kind):
         shutil.rmtree(directory, ignore_errors=True)
 
 
-def start_export(kind):
+def start_export(kind, paper='Letter'):
     if kind not in ('Cards', 'Backs'):
         raise ValueError('Choose cards or backs')
+    if paper not in PAPERS:
+        raise ValueError('Choose Letter or A4 paper')
     JOBS.mkdir(exist_ok=True)
     for status_path in JOBS.glob('*/status.json'):
         status = json.loads(status_path.read_text(encoding='utf-8'))
@@ -188,7 +190,7 @@ def start_export(kind):
     _write_json(status_path, {'state': 'queued', 'completed_sheets': 0})
     job_path = directory / 'job.json'
     output = ROOT / f'Custom_Deck_{kind}_{job_id}.pdf'
-    _write_json(job_path, {'files': files, 'output': str(output), 'status': str(status_path)})
+    _write_json(job_path, {'files': files, 'output': str(output), 'status': str(status_path), 'paper': paper})
     process = subprocess.Popen([sys.executable, '-s', str(Path(__file__).resolve()), '--job', str(job_path.resolve())],
                                cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
@@ -209,7 +211,7 @@ def export_status(job_id):
 
 
 # Shared with the Android exporter, which runs the same checks on its own sheets.
-from pdf_pages import compact_pdf, content_hash as _content_hash, verify_page as _verify_page, verify_positions
+from pdf_pages import PAPERS, compact_pdf, content_hash as _content_hash, set_paper, verify_page as _verify_page, verify_positions
 
 
 def _merge_parts(parts, output):
@@ -544,7 +546,7 @@ def _log_tail(job_path,limit=600):
 
 
 def render_pdf(files, output, progress=None, evidence_dir=None, evidence_sheets=None, max_workers=None, batch_timeout_seconds=300,
-               verify=None):
+               verify=None, paper='Letter'):
     verify=(VERIFY if verify is None else verify) or evidence_dir is not None
     if max_workers is None:max_workers=min(MAX_WORKERS,max(1,(os.cpu_count() or 2)//2))
     if not 1<=max_workers<=MAX_WORKERS:raise ValueError(f'Choose between one and {MAX_WORKERS} PDF workers')
@@ -585,6 +587,7 @@ def render_pdf(files, output, progress=None, evidence_dir=None, evidence_sheets=
                 path=work/f'check-{index:02d}.job.json';_write_json(path,config);checks.append((path,config))
             _run_workers('--check',checks,batch_timeout_seconds)
         timing['check_seconds']=round(time.monotonic()-mark,2)
+        set_paper(temporary,paper)          # checked on Letter; A4 only changes each page's box
         os.replace(temporary,output)
         result={'state':'complete','completed_sheets':total,'total_sheets':total,'download':'/'+output.name,
             'format':'native-vector','searchable_text':True,'layout_verified':verify,'text_verified':verify,
@@ -603,7 +606,7 @@ def render_pdf(files, output, progress=None, evidence_dir=None, evidence_sheets=
 def _run_job(path):
     job=json.loads(Path(path).read_text(encoding='utf-8'))
     try:
-        render_pdf(job['files'],job['output'],progress=lambda value:_write_json(job['status'],value))
+        render_pdf(job['files'],job['output'],progress=lambda value:_write_json(job['status'],value),paper=job.get('paper','Letter'))
     except Exception as exc:
         message=str(exc)
         if 'Executable doesn' in message or 'No module named' in message:

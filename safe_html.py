@@ -1,5 +1,5 @@
 """Small formatting allowlist for imported prose, never executable markup."""
-from html import escape
+from html import escape, unescape
 from html.parser import HTMLParser
 import functools
 import re
@@ -74,13 +74,34 @@ _START_TAG = re.compile(r'<([A-Za-z][A-Za-z0-9]*)((?:' + _ATTRIBUTE + r')*)' + _
 _END_TAG = re.compile(r'</([A-Za-z][A-Za-z0-9]*)' + _WS + r'*>')
 
 
+_STYLE_URL = re.compile(r'url\(\s*([\'"]?)(.*?)\1\s*\)', re.I | re.S)
+_STYLE_STRING = re.compile(r'"[^"]*"|\'[^\']*\'')
+_STYLE_BANNED = re.compile(r'javascript:|expression\s*\(|@import|image-set|cross-fade|element\s*\(', re.I)
+
+
+def _safe_style(css):
+    """A style that loads nothing from outside the page. The engine's own artwork is url('data:image/...');
+    any other address (a remote image would tell a server the deck was opened), a CSS escape that could
+    spell one, or a quoted string holding one, fails."""
+    if '\\' in css or _STYLE_BANNED.search(css):
+        return False
+    for start in re.finditer(r'url\s*\(', css, re.I):
+        found = _STYLE_URL.match(css, start.start())
+        if not found or not (found.group(2) == '' or found.group(2).lower().startswith('data:image/')):
+            return False
+    return not any(':' in text or '/' in text for text in _STYLE_STRING.findall(_STYLE_URL.sub('', css)))
+
+
 def _safe_attribute(name, value):
     name = name.lower()
     if name not in CARD_ATTRIBUTES:
         return False
-    if name != 'style' and re.search(r'url\s*\(|javascript:', value, re.I):
-        return False                   # SVG paint and geometry never reference anything
-    return not (name == 'style' and re.search(r'javascript:|expression\s*\(|@import', value, re.I))
+    if value[:1] in ('"', "'") and value[-1:] == value[:1]:
+        value = value[1:-1]
+    value = unescape(value)            # the browser decodes character references before reading the value
+    if name == 'style':
+        return _safe_style(value)
+    return not re.search(r'url\s*\(|javascript:', value, re.I)    # SVG paint and geometry never reference anything
 
 
 @functools.lru_cache(maxsize=1 << 14)

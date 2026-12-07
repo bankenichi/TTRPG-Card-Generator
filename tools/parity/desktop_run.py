@@ -4,7 +4,7 @@
 
 1. Copies the working tree's tracked files into <instance dir> (the app as it would be installed).
 2. Installs the bundled SRD 5.2.1 archive as its library, exactly as the installer does; or,
-   with --library <tree>, copies that 5eTools-shaped tree's data/ and prerelease/ folders in
+   with --library <tree>, copies that library-shaped tree's data/ and prerelease/ folders in
    (for the full library: generators\\data). Use a separate instance dir for each library.
 3. Starts the instance's own server and posts the deck request the workbench sends for
    "every category, no filters, default appearance" to /generate.

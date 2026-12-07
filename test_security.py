@@ -180,5 +180,82 @@ class PrereleaseFetchTest(unittest.TestCase):
                 retrieve.assert_not_called()
 
 
+
+class RemoteFetchTest(unittest.TestCase):
+    """Imported text cannot make the page load anything from outside it (2026-12-06)."""
+
+    def test_styles_may_only_hold_the_engines_own_data_images(self):
+        from safe_html import sanitize_card_html as clean
+        for markup in ('<span style="background:url(https://e.x/p.png)">a</span>',
+                       '<span style="background:u&#114;l(https://e.x/p.png)">a</span>',
+                       r'<span style="background:u\72l(https://e.x/p.png)">a</span>',
+                       '<span style="background:url(&quot;//e.x/p.png&quot;)">a</span>',
+                       '<span style="background-image:image-set(&quot;https://e.x/a.png&quot; 1x)">a</span>',
+                       """<span style="--x:'https://e.x/a.png'">a</span>"""):
+            with self.subTest(markup=markup):
+                self.assertTrue(clean(markup).startswith('&lt;span'), clean(markup))
+        engine_style = ("""<div class="card x" style="--primary: #fff; --icon-uri: url('data:image/svg+xml;base64,AA'); """
+                        """--bg-uri: url('')">ok</div>""")
+        self.assertEqual(clean(engine_style), engine_style)
+        family = """<span style="font-family:'Open Sans'">a</span>"""
+        self.assertEqual(clean(family), family)
+
+
+class ImportLimitTest(unittest.TestCase):
+    def test_zip_with_too_many_files_is_refused_before_extraction(self):
+        import io, zipfile
+        import data_install
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as archive:
+            for n in range(5):
+                archive.writestr(f'data/{n}.json', '{}')
+        with tempfile.TemporaryDirectory() as temp, patch.object(data_install, 'MAX_ZIP_ENTRIES', 4),                 zipfile.ZipFile(buffer) as archive:
+            with self.assertRaisesRegex(ValueError, 'more than'):
+                data_install.safe_extract(archive, temp)
+            self.assertEqual(list(Path(temp).iterdir()), [])
+
+    def test_git_import_takes_only_https_ssh_or_a_local_path(self):
+        import launcher
+        with patch.object(launcher, 'get_git_cmd', return_value='git'), patch('subprocess.run') as run:
+            for url in ('http://example.com/r.git', 'git://example.com/r.git', 'ext::sh -c calc', 'file:///C:/x', 'fd::17'):
+                with self.subTest(url=url):
+                    ok, message = launcher.setup_from_git(url)
+                    self.assertFalse(ok); self.assertIn('HTTPS', message)
+            run.assert_not_called()
+
+
+class PaperTest(unittest.TestCase):
+    def test_a4_keeps_the_letter_page_centred_and_unscaled(self):
+        from pypdf import PdfReader, PdfWriter
+        from pdf_pages import set_paper, paper_of
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp, 'deck.pdf')
+            writer = PdfWriter(); writer.add_blank_page(612, 792); writer.add_blank_page(612, 792)
+            with open(path, 'wb') as output:
+                writer.write(output)
+            original = path.read_bytes()
+            letter = Path(temp, 'letter.pdf'); letter.write_bytes(original)
+            set_paper(letter, 'Letter')
+            self.assertTrue(letter.read_bytes().startswith(original))     # an incremental update: checked bytes kept
+            reader = PdfReader(letter)
+            self.assertEqual(reader.trailer['/Root']['/ViewerPreferences']['/PrintScaling'], '/None')
+            self.assertEqual([float(v) for v in reader.pages[0].mediabox], [0, 0, 612, 792])
+            self.assertEqual(paper_of(letter), 'Letter')
+            set_paper(path, 'A4')
+            self.assertTrue(path.read_bytes().startswith(original))
+            reader = PdfReader(path)
+            self.assertEqual(reader.trailer['/Root']['/ViewerPreferences']['/PrintScaling'], '/None')
+            self.assertEqual(len(reader.pages), 2)
+            for page in reader.pages:
+                # Android's print system assumes a box at 0,0: the box starts there, the drawing is moved
+                # (8.36 points left, 24.94 up: centred as on Letter) and never scaled.
+                self.assertEqual([round(float(v), 4) for v in page.mediabox], [0, 0, 595.2756, 841.8898])
+                data = page.get_contents().get_data()
+                self.assertTrue(data.startswith(b'q 1 0 0 1 -8.3622 24.9449 cm\n'))
+                self.assertTrue(data.endswith(b'\nQ\n'))
+            self.assertEqual(paper_of(path), 'A4')
+            with self.assertRaises(ValueError):
+                set_paper(path, 'Legal')
+
 if __name__ == '__main__':
     unittest.main()

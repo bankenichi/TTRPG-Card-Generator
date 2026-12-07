@@ -330,7 +330,7 @@ def resolve_feature_entries(entries, opt_index, all_features=None):
             ref_source = ""
             ref_level = parts[5 if is_subclass_ref else 3] if len(parts) > (5 if is_subclass_ref else 3) else ""
 
-            # Robustly parse 5etools pipe syntax
+            # Robustly parse the data's pipe syntax
             if is_subclass_ref:
                 ref_subclass = parts[3].strip().lower() if len(parts) > 3 else ""
                 if len(parts) >= 7 and parts[6].strip():
@@ -549,7 +549,7 @@ def process_class_tables(item, is_subclass=False):
 # ---------------------------------------------------------------------------
 
 def safe_join_proficiencies(prof_list, item_type=""):
-    """Safely unpacks 5eTools proficiency arrays."""
+    """Safely unpacks the data's proficiency arrays."""
     if not isinstance(prof_list, list):
         return str(prof_list)
 

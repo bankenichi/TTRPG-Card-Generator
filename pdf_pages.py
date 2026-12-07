@@ -9,6 +9,61 @@ import re
 from pdf_layout import text_signature
 
 LETTER = (0.0, 0.0, 612.0, 792.0)
+# Paper a finished PDF can be given (set_paper): width and height in points.
+PAPERS = {'Letter': (612.0, 792.0), 'A4': (595.2756, 841.8898)}
+
+
+def set_paper(path, paper):
+    """The finished PDF at `path`, made for `paper` and marked to print at actual size.
+
+    Cards must stay 2.5 x 3.5 inches for standard sleeves, so nothing here ever scales. Sheets are always
+    made and checked on Letter. Every export asks printing apps for 100% (PrintScaling None), which
+    Android's print system and Acrobat honour instead of fitting the page to the paper. A page on other
+    paper gets a box that size starting at 0,0 and its drawing moved (never scaled) so the cards sit
+    centred where they were on Letter; a back lines up with its front as on Letter. The box starts at 0,0
+    because Android's print system assumes it does and otherwise changes the page size and shrinks the
+    cards. The nine cards (7.5 x 10.5 inches) fit on A4; only Letter's white margin is cut. Written as an
+    incremental update: the checked pages' bytes are kept as they were, followed by the changes."""
+    if paper not in PAPERS:
+        raise ValueError('Choose Letter or A4 paper')
+    import os
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import ArrayObject, DictionaryObject, NameObject, RectangleObject, StreamObject
+    width, height = PAPERS[paper]
+    temporary = str(path) + '.paper'
+    with open(path, 'rb') as source:
+        writer = PdfWriter(PdfReader(source), incremental=True,       # a full deck can hold millions of objects
+                           incremental_clone_object_count_limit=None, incremental_clone_object_id_limit=None)
+        writer.root_object[NameObject('/ViewerPreferences')] = DictionaryObject(
+            {NameObject('/PrintScaling'): NameObject('/None')})
+        if paper != 'Letter':
+            def stream(data):
+                created = StreamObject()
+                created.set_data(data)
+                return writer._add_object(created)
+            dx, dy = (width - LETTER[2]) / 2, (height - LETTER[3]) / 2
+            moved, restored = stream(b'q 1 0 0 1 %.4f %.4f cm\n' % (dx, dy)), stream(b'\nQ\n')
+            box = RectangleObject([0, 0, round(width, 4), round(height, 4)])
+            for page in writer.pages:
+                contents = page.get(NameObject('/Contents'))
+                drawn = contents.get_object() if contents is not None else None
+                parts = list(drawn) if isinstance(drawn, ArrayObject) else [contents] if contents is not None else []
+                page[NameObject('/Contents')] = ArrayObject([moved, *parts, restored])
+                for name in ('/MediaBox', '/CropBox', '/BleedBox', '/TrimBox', '/ArtBox'):
+                    if name == '/MediaBox' or name in page:
+                        page[NameObject(name)] = box
+        with open(temporary, 'wb') as output:
+            writer.write(output)
+    os.replace(temporary, path)
+
+
+def paper_of(path):
+    """'A4' or 'Letter': the paper of a finished export (its first page's box)."""
+    from pypdf import PdfReader
+    with open(path, 'rb') as source:
+        box = PdfReader(source).pages[0].mediabox
+        size = (float(box.width), float(box.height))
+    return next((name for name, (w, h) in PAPERS.items() if abs(size[0] - w) < 1 and abs(size[1] - h) < 1), 'Letter')
 
 
 def compact_pdf(writer):

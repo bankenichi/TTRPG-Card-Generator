@@ -184,7 +184,7 @@ class GeneratorRequestHandler(LocalRequestHandler):
         if parsed.path == '/export-pdf':
             try:
                 payload = self.read_json()
-                self.send_json({'id': start_export(payload.get('kind', 'Cards'))}, 202)
+                self.send_json({'id': start_export(payload.get('kind', 'Cards'), payload.get('paper', 'Letter'))}, 202)
             except (ValueError, OSError) as exc:
                 self.send_json({'error': str(exc)}, 400)
             return

@@ -1,6 +1,6 @@
 (() => {
   const config=window.SETUP,$=id=>document.getElementById(id);let busy=false;
-  function status(message,error=false){$('setup-status').hidden=false;$('setup-status').textContent=message;$('setup-status').classList.toggle('error',error);$('setup-status').classList.toggle('busy',busy);}
+  function status(message,error=false){$('setup-status').hidden=false;$('setup-status').textContent=message;$('setup-status').classList.toggle('error',error);$('setup-status').classList.toggle('busy',busy);$('setup-status').scrollIntoView({block:'nearest',behavior:'smooth'});}
   function setBusy(value){busy=value;document.querySelectorAll('button,input').forEach(e=>e.disabled=value);$('setup-status').classList.toggle('busy',value);}
   function ready(){config.ready=true;$('ready-panel').hidden=false;$('manage-button').hidden=false;$('import-panels').hidden=true;}
   function complete(success,message){setBusy(false);status(message|| (success?'Your data is ready.':'The import could not finish.'),!success);if(success)ready();}

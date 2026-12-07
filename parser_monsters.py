@@ -72,7 +72,7 @@ def _format_display_type(type_val):
     return str(type_val).title()
 
 def get_save_mod(item, ability, default_mod):
-    """Fetches the explicit save from 5etools, or falls back to the stat modifier."""
+    """Fetches the explicit save from the data, or falls back to the stat modifier."""
     saves = item.get('save', {})
     if ability in saves:
         try:
@@ -133,7 +133,7 @@ def _build_stats_table(item):
     }
 
 def _parse_spellcasting(spellcasting_list):
-    """Converts 5etools spellcasting arrays into formatted standard entries."""
+    """Converts the data's spellcasting arrays into formatted standard entries."""
     if not spellcasting_list: return []
     
     def _get_spell_str(spell_val):
