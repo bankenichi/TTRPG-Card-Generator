@@ -26,12 +26,12 @@ _run = None          # {'started': seconds, 'weights': {key: weight}, 'done': {k
 
 def cost(part, root='.'):
     """A deck part's weight: its category's measured cost, else its files' size (a second a 2 MB file). A category's
-    playtest content (its files all under prerelease/) is weighed by its size, not as the whole category: it is sent
+    playtest content or an added library's (its files all under prerelease/ or additional/) is weighed by its size, not as the whole category: it is sent
     as a dataset of its own under the same name, and is a few cards where the category is thousands."""
     dataset = (part.get('datasets') or [{}])[0]
     files = dataset.get('file', [])
     names = [str(name).replace(chr(92), '/') for name in (files if isinstance(files, list) else [files])]
-    playtest = bool(names) and all('/prerelease/' in f'/{name}' for name in names)
+    playtest = bool(names) and all('/prerelease/' in f'/{name}' or '/additional/' in f'/{name}' for name in names)
     if dataset.get('name') in COST and not playtest:
         return COST[dataset['name']]
     total = 0

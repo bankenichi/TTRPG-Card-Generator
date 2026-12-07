@@ -19,7 +19,7 @@ GENERATORS_DIR = os.path.join(SCRIPT_DIR, "generators")
 DEFAULT_DATA_DIRNAME = "data"
 DEFAULT_DATA_DIR = os.path.join(GENERATORS_DIR, DEFAULT_DATA_DIRNAME)
 CANONICAL_DATA_PREFIX = "generators/data"
-SKIP_CHILD_NAMES = {"temp_zip"}
+SKIP_CHILD_NAMES = {"temp_zip", "additional"}  # additional: added libraries (additional_library)
 
 
 def _has_library_shape(root):

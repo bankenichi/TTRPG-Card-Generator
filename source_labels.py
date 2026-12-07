@@ -30,6 +30,13 @@ def load_source_labels(data_root=None):
             for source in read(path).get('_meta',{}).get('sources',[]):
                 code=str(source.get('json') or '')
                 if code:labels.setdefault(code.casefold(),{'code':code,'label':str(source.get('abbreviation') or code),'full':str(source.get('full') or code)})
+    # Added libraries (additional_library) sit beside the data root and name their sources in library.json.
+    additional=root.parent/'additional'
+    if additional.is_dir():
+        for info in sorted(additional.glob('*/library.json')):
+            for source in read(info).get('sources',[]):
+                code=str(source.get('json') or '') if isinstance(source,dict) else ''
+                if code:labels.setdefault(code.casefold(),{'code':code,'label':str(source.get('abbreviation') or code),'full':str(source.get('full') or code)})
     return labels
 
 

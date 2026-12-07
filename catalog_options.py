@@ -8,7 +8,8 @@ SRD's twelve classes, and a category whose files hold no entries is not offered 
 
 A list in datasets.json is only the preferred order of its values (challenge ratings, sizes,
 levels). Values the data has that the list lacks follow it, sorted; listed values the data
-lacks are left out. The Official/Playtest filter ("playtest") is left to the controller.
+lacks are left out. The source filter ("playtest": Official, Playtest and added libraries) is left to the
+controller; added libraries' entries (additional_library) count toward the other filters' values.
 
 Reading a large library takes a while, so results are kept per category, keyed by the size
 and modification time of every file the category reads, in memory and in a small JSON file
@@ -34,6 +35,7 @@ def _files(entry):
         value = entry.get(key)
         if value:
             files.extend(value if isinstance(value, list) else [value])
+    files.extend(library['file'] for library in entry.get('libraries', []))
     return files
 
 
@@ -93,6 +95,7 @@ def _scan(entry, keys, resolve):
     datasets = [{'file': entry['file']}]
     if entry.get('playtestFile'):
         datasets.append({'file': entry['playtestFile']})
+    datasets.extend({'file': library['file']} for library in entry.get('libraries', []))
     for dataset in datasets:
         files = dataset['file'] if isinstance(dataset['file'], list) else [dataset['file']]
         if not os.path.isfile(resolve(files[0])):
