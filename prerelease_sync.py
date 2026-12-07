@@ -12,44 +12,8 @@ import urllib.request
 import zipfile
 from typing import Dict, List, Optional, Tuple
 
-# Dataset category -> top-level JSON keys that mean the file belongs there.
-CATEGORY_KEYS = {
-    "Classes": ("class", "subclass", "classFeature", "subclassFeature"),
-    "Feats": ("feat",),
-    "Races": ("race", "subrace"),
-    "Spells": ("spell",),
-    "Optional Features": ("optionalfeature",),
-    "Backgrounds": ("background",),
-    "Items": ("item", "baseitem", "magicvariant", "itemGroup"),
-    "Bestiary": ("monster",),
-    "Deities": ("deity",),
-    "Vehicles": ("vehicle", "vehicleUpgrade"),
-    "Conditions / Diseases": ("condition", "disease", "status"),
-    "Psionics": ("psionic",),
-    "Decks": ("deck", "card"),
-    "Actions": ("action",),
-    "Bastions": ("bastion", "facility"),
-    "Languages": ("language", "languageScript"),
-}
-
-CATEGORY_SLUGS = {
-    "Classes": "classes",
-    "Feats": "feats",
-    "Races": "races",
-    "Spells": "spells",
-    "Optional Features": "optionalfeatures",
-    "Backgrounds": "backgrounds",
-    "Items": "items",
-    "Bestiary": "bestiary",
-    "Deities": "deities",
-    "Vehicles": "vehicles",
-    "Conditions / Diseases": "conditions",
-    "Psionics": "psionics",
-    "Decks": "decks",
-    "Actions": "actions",
-    "Bastions": "bastions",
-    "Languages": "languages",
-}
+# Dataset categories, the JSON arrays each reads and their file names: shared with added libraries.
+from additional_library import CATEGORY_KEYS, CATEGORY_SLUGS  # noqa: E402
 
 # Official primary paths relative to the dataset root (for combined indexes).
 OFFICIAL_PRIMARY = {

@@ -16,7 +16,9 @@ from data_paths import (
     remap_dataset_catalog,
     resolve_dataset_path,
     discover_data_root,
+    GENERATORS_DIR,
 )
+import additional_library
 from prerelease_sync import playtest_indexes_ready
 from render_assets import validate_custom_assets
 from safe_html import sanitize_deck_file
@@ -98,6 +100,8 @@ def get_datasets_json():
                 entry.pop("combinedFile", None)
                 if isinstance(entry.get("filters"), dict):
                     entry["filters"].pop("playtest", None)
+        # Each added library is a source material of its own (additional_library).
+        additional_library.attach_to_catalog(catalog, GENERATORS_DIR, SCRIPT_DIR)
         # Offer only categories and filter values the installed data has (catalog_options).
         from catalog_options import fit_catalog
         fit_catalog(catalog, os.path.join(SCRIPT_DIR, ".catalog-options.json"))
@@ -118,6 +122,7 @@ def validate_payload(payload):
             value = dataset.get(key, [])
             allowed.update(os.path.normcase(os.path.abspath(resolve_dataset_path(f)))
                            for f in (value if isinstance(value, list) else [value]))
+        allowed.update(os.path.normcase(os.path.abspath(library['file'])) for library in dataset.get('libraries', []))
     for dataset in payload.get('datasets', []):
         files = dataset.get('file', [])
         for filename in (files if isinstance(files, list) else [files]):
@@ -159,6 +164,9 @@ class GeneratorRequestHandler(LocalRequestHandler):
             except (ValueError, OSError) as exc:
                 self.send_json({'error': str(exc)}, 400)
             return
+        if parsed.path in additional_library.ROUTES:
+            additional_library.respond(self, parsed.path, GENERATORS_DIR)
+            return
         if parsed.path == '/data-setup':
             from workbench_ui import render_setup
             from data_paths import is_data_ready
@@ -187,6 +195,10 @@ class GeneratorRequestHandler(LocalRequestHandler):
                 self.send_json({'id': start_export(payload.get('kind', 'Cards'), payload.get('paper', 'Letter'))}, 202)
             except (ValueError, OSError) as exc:
                 self.send_json({'error': str(exc)}, 400)
+            return
+
+        if parsed.path in additional_library.ROUTES:
+            additional_library.respond(self, parsed.path, GENERATORS_DIR)
             return
 
         if parsed.path in ('/setup', '/setup-zip'):

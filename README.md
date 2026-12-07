@@ -35,6 +35,8 @@ The included library is the [SRD 5.2.1 repository](https://github.com/bankenichi
 
 Any other JSON library with the same layout works too: a `data/` folder with `class/` and `spells/` subfolders, plus the other category files you want cards for. Use the SRD repository as the reference for file names and record fields. Homebrew you write yourself, or a library you have the rights to use, can be imported the same way through a Git URL or ZIP archive.
 
+**Added libraries.** Homebrew, a spellbook or other extra content can also sit *beside* the main library instead of replacing it. Open **Data setup** and use **Added libraries** to add a JSON file, a ZIP of JSON files, or an HTTPS address (a GitHub repository or a file on GitHub). Each added library becomes a **Source material** choice in the workbench next to Official, and each one has its own **Remove** button. Only the data is read: the arrays the generator knows (`spell`, `item`, `monster` and so on) plus `_meta.sources`, never any script. Spellbooks follow [docs/spellbook-format.md](docs/spellbook-format.md).
+
 ##  How to Use
 
 1. Double-click **`launch.bat`**. This will start the local server and automatically open the Controller UI in your default web browser.

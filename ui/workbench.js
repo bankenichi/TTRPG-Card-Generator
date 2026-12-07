@@ -250,10 +250,10 @@
     payload.datasets=[];
     for(const name of names.filter(n=>state.selected.includes(n))) {
       const data=catalog[name],filters=normalizedFilters(name),content=filters.playtest;delete filters.playtest;
-      const official=!content||content.includes('Official'),playtest=!content||content.includes('Playtest');
-      if(data.playtestFile&&official&&playtest) {
-        payload.datasets.push({name,file:data.file,filters:{...filters}},{name,file:data.playtestFile,filters:{...filters}});
-      } else payload.datasets.push({name,file:data.playtestFile&&playtest&&!official?data.playtestFile:data.file,filters});
+      // Each source material chosen (Official, Playtest, each added library) is a dataset of its own; none chosen is Official.
+      const sources=[['Official',data.file],...(data.playtestFile?[['Playtest',data.playtestFile]]:[]),...(data.libraries||[]).map(library=>[library.name,library.file])];
+      const chosen=sources.filter(([source])=>!content||content.includes(source));
+      for(const [,file] of chosen.length?chosen:sources.slice(0,1))payload.datasets.push({name,file,filters:{...filters}});
     }
     return payload;
   }

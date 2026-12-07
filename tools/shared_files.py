@@ -25,7 +25,7 @@ TEXT = {'.py', '.json', '.js', '.css', '.template', '.svg', '.txt', '.md'}
 NOT_SHARED = {'card_controller.py', 'parser_deities.py', 'sources.py', 'datasets.json', '__init__.py'}
 PATTERNS = ('card_engine.py', 'merge_rule.py', 'catalog_options.py', 'card_layout.py', 'font_metrics.py', 'deck_build.py', 'generate_progress.py', 'variant_merge.py', 'deck_output.py', 'pdf_layout.py', 'pdf_pages.py',
             'pdf_fills.py', 'pdf_draw.js', 'pdf_writer.py', 'fit_guess.js', 'fit_guess.json', 'render_assets.py', 'rendered_pdf.py', 'safe_html.py', 'source_labels.py', 'icons.py', 'data_paths.py',
-            'data_install.py', 'local_http.py', 'verified_srd.py', 'workbench_ui.py', 'parser_*.py',
+            'data_install.py', 'additional_library.py', 'local_http.py', 'verified_srd.py', 'workbench_ui.py', 'parser_*.py',
             'fonts/*', 'licenses/*', 'icons/*.svg', 'plates/*', 'ui/*', 'bundled_srd/srd-5.2.1.zip')
 
 
