@@ -95,6 +95,43 @@ for _dt in ('spell', 'spells'):
 # ---------------------------------------------------------------------------
 # ENRICHMENT
 # ---------------------------------------------------------------------------
+_PLURAL_UNITS = {'action', 'minute', 'hour', 'day', 'round', 'week', 'month', 'year'}
+_UNIT_NAMES = {'bonus': 'bonus action'}
+
+
+def _amount(number, unit):
+    """'10 minutes', '1 hour', '1 bonus action': a unit's name, plural when there are several."""
+    unit = _UNIT_NAMES.get(str(unit).strip(), str(unit).strip())
+    plural = isinstance(number, (int, float)) and number > 1 and unit in _PLURAL_UNITS
+    return f"{number} {unit}{'s' if plural else ''}".strip()
+
+
+def _casting_time(t):
+    """One casting time: '1 reaction (which you take when ...)', '8 hours (Enrichment)'."""
+    text = _amount(t.get('number', ''), t.get('unit', ''))
+    for extra in (t.get('condition'), t.get('note')):
+        if extra:
+            text += f" ({extra})"
+    return text
+
+
+def _duration(d):
+    """One duration: 'Instantaneous', 'Up to 8 hours', 'Concentration, up to 1 minute', 'Until dispelled or triggered'."""
+    kind = d.get('type')
+    if kind == 'instant':
+        text = "Instantaneous"
+    elif kind == 'permanent':
+        text = "Until dispelled" + (" or triggered" if 'trigger' in (d.get('ends') or []) else "")
+    elif kind == 'timed':
+        span = d.get('duration', {})
+        text = _amount(span.get('amount', ''), span.get('type', ''))
+        if span.get('upTo') and not d.get('concentration'):
+            text = f"Up to {text}"
+    else:
+        text = "Special"
+    return f"Concentration, up to {text}" if d.get('concentration') else text
+
+
 def enrich_spell(item, type_map=None):
     stats = []
     
@@ -147,13 +184,11 @@ def enrich_spell(item, type_map=None):
     item['custom_footer_left'] = ", ".join(unique_classes)
 
     # --- 1. Casting Time ---
-    time_list = item.get('time', [])
-    if time_list:
-        t = time_list[0]
-        t_str = f"{t.get('number', '')} {t.get('unit', '')}".strip()
-        if t.get('condition'):
-            t_str += f" ({t.get('condition')})"
-        stats.append({'type': 'item', 'name': 'Casting Time', 'entry': t_str})
+    # Every casting time the spell has, as printed: "1 action (Overgrowth) or 8 hours (Enrichment)".
+    times = [_casting_time(t) for t in item.get('time', []) if isinstance(t, dict)]
+    times = [t for t in times if t]
+    if times:
+        stats.append({'type': 'item', 'name': 'Casting Time', 'entry': ' or '.join(times)})
 
     # --- 2. Range ---
     range_dict = item.get('range', {})
@@ -208,29 +243,13 @@ def enrich_spell(item, type_map=None):
         stats.append({'type': 'item', 'name': 'Components', 'entry': comp_str})
 
     # --- 4. Duration ---
-    dur_list = item.get('duration', [])
-    if dur_list:
-        d = dur_list[0]
-        d_type = d.get('type')
-        dur_str = ""
-        if d_type == 'instant':
-            dur_str = "Instantaneous"
-        elif d_type == 'permanent':
-            dur_str = "Until dispelled"
-            if d.get('ends'):
-                dur_str += f" or triggered" if 'trigger' in d['ends'] else ""
-        elif d_type == 'timed':
-            d_amt = d.get('duration', {}).get('amount', '')
-            d_unit = d.get('duration', {}).get('type', '')
-            dur_str = f"{d_amt} {d_unit}{'s' if isinstance(d_amt, int) and d_amt > 1 else ''}"
-        else:
-            dur_str = "Special"
-            
-        if d.get('concentration'):
-            dur_str = f"Concentration, up to {dur_str}"
-            
-        if dur_str:
-            stats.append({'type': 'item', 'name': 'Duration', 'entry': dur_str})
+    # Every duration the spell has: "Instantaneous or 1 hour" (Control Flames), "Up to 8 hours" (Etherealness).
+    durations = [_duration(d) for d in item.get('duration', []) if isinstance(d, dict)]
+    durations = [d for d in durations if d]
+    if durations:
+        joined = durations[0] + ''.join(' or ' + (d[0].lower() + d[1:] if d.startswith(('Until', 'Up to', 'Concentration', 'Special')) else d)
+                                        for d in durations[1:])
+        stats.append({'type': 'item', 'name': 'Duration', 'entry': joined})
 
     # --- 5. Entries & Higher Level Parsing ---
     final_entries = stats
