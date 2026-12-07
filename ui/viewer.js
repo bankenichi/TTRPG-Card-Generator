@@ -1,7 +1,7 @@
 (() => {
   const config=window.DECK_VIEWER,$=id=>document.getElementById(id),holders=[],near=new Set();let exporting=false;
   if(config.pdfExport===false)$('viewer-export').hidden=true;
-  $('deck-title').textContent=config.kind==='Backs'?'Card backs':'Your deck';$('sheet-count').textContent=`${config.sheet_count} ${config.sheet_count===1?'sheet':'sheets'} · Letter paper`;$('sheet-total').textContent=`/ ${config.sheet_count}`;$('jump-sheet').max=config.sheet_count;
+  $('deck-title').textContent=config.kind==='Backs'?'Card backs':'Your deck';$('sheet-count').textContent=`${config.sheet_count} ${config.sheet_count===1?'sheet':'sheets'}`;$('sheet-total').textContent=`/ ${config.sheet_count}`;$('jump-sheet').max=config.sheet_count;
   function scale(){const value=$('viewer-zoom').value==='1'?1:Math.min(1,(document.documentElement.clientWidth-28)/856);document.documentElement.style.setProperty('--sheet-width',(856*value)+'px');document.documentElement.style.setProperty('--sheet-height',(1096*value)+'px');document.documentElement.style.setProperty('--sheet-scale',value);document.documentElement.style.setProperty('--toolbar-space',(document.querySelector('.viewer-toolbar').offsetHeight+12)+'px');}
   function sync(){
     const center=innerHeight/2;

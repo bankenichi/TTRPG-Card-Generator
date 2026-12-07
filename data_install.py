@@ -6,12 +6,12 @@ import zipfile
 import json
 import stat
 from pathlib import Path
-from data_paths import _has_5etools_shape, is_within
+from data_paths import _has_library_shape, is_within
 
 
 def validate_dataset(root):
     """Match the loader's JSON requirements before replacing working data."""
-    if not _has_5etools_shape(root):
+    if not _has_library_shape(root):
         raise ValueError('Dataset must contain data/class/ and data/spells/')
     data = Path(root) / 'data'
     if not is_within(data, root):
@@ -66,17 +66,26 @@ def replace_tree(staged, destination):
 
 
 def dataset_from_extraction(extracted):
-    if _has_5etools_shape(extracted):
+    if _has_library_shape(extracted):
         return extracted
     ready = [os.path.join(extracted, name) for name in os.listdir(extracted)
-             if _has_5etools_shape(os.path.join(extracted, name))]
+             if _has_library_shape(os.path.join(extracted, name))]
     if len(ready) != 1:
         raise ValueError('ZIP must contain data/class/ and data/spells/, optionally inside one repository folder')
     return ready[0]
 
 
+MAX_ZIP_ENTRIES = 50_000            # a full library is a few thousand files
+MAX_EXPANDED_BYTES = 2 * 1024 ** 3
+
+
 def safe_extract(archive, destination):
-    for entry in archive.infolist():
+    entries = archive.infolist()
+    if len(entries) > MAX_ZIP_ENTRIES:
+        raise ValueError(f'The archive holds more than {MAX_ZIP_ENTRIES:,} files')
+    if sum(entry.file_size for entry in entries) > MAX_EXPANDED_BYTES:
+        raise ValueError('The expanded archive exceeds 2 GB')
+    for entry in entries:
         path = os.path.join(destination, entry.filename)
         if not is_within(path, destination) or '\\' in entry.filename or ':' in entry.filename:
             raise ValueError('ZIP contains an unsafe path')

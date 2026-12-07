@@ -10,7 +10,7 @@ import tempfile
 from email.parser import BytesParser
 from email.policy import default
 from data_install import replace_tree, dataset_from_extraction, safe_extract, validate_dataset
-from data_paths import _has_5etools_shape
+from data_paths import _has_library_shape
 from local_http import LocalRequestHandler
 from http.server import SimpleHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -51,6 +51,9 @@ def setup_from_git(repo_url):
         return False, "Git not found. Please install Git or use a ZIP file."
     if not repo_url or repo_url.startswith('-'):
         return False, "Please provide a repository URL or local repository path."
+    scheme = repo_url.split('://', 1)[0].lower() if '://' in repo_url else ''
+    if '::' in repo_url or scheme not in ('', 'https', 'ssh'):
+        return False, "Use an HTTPS repository URL (or SSH, or a local repository path)."
     try:
         os.makedirs(GENERATORS_DIR, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='.install-', dir=GENERATORS_DIR) as temp:

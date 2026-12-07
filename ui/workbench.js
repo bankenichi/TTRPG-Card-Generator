@@ -14,7 +14,11 @@
   const icons = {Actions:'action-triangle-glyph',Backgrounds:'backgrounds',Bastions:'bastions',Bestiary:'bestiary',Classes:'classes','Conditions / Diseases':'conditions-diseases',Decks:'decks',Deities:'deities',Feats:'feats',Items:'items',Languages:'languages','Optional Features':'optionalfeatures',Psionics:'psionics',Races:'races',Skills:'skills',Spells:'spells',Vehicles:'vehicles'};
   const filterNames = {playtest:'Source material',cr:'Challenge rating',reqAttune:'Attunement',attunement:'Attunement',featureType:'Feature type',name:'Class'};
   const pretty = text => String(text).replace(/\.svg$/i,'').replace(/[-_]/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
-  const state = {selected:[],filters:{},assets:{...defaults},active:catalog.Items?'Items':names[0]};
+  // Letter where it is the usual paper (the Americas' Letter countries), A4 everywhere else; the user can change it.
+  const papers=['Letter','A4'];
+  const localPaper=(()=>{try{const region=(new Intl.Locale(navigator.language).maximize().region||'');
+    return ['US','CA','MX','PH','CL','CO','VE','GT','CR','PA','DO','PR','SV','NI','HN'].includes(region)?'Letter':'A4';}catch(_){return 'Letter';}})();
+  const state = {selected:[],filters:{},assets:{...defaults},active:catalog.Items?'Items':names[0],paper:localPaper};
   const uploads = {};
   let generating = false, exporting = false, pdfResult = null;
   // The deck request the last generated deck was made from: while the selection still matches it, the
@@ -25,6 +29,7 @@
     if (saved) {
       state.selected = (saved.selected||[]).filter(name=>name in catalog);
       state.active = names.includes(saved.active)?saved.active:state.active;
+      if (papers.includes(saved.paper)) state.paper = saved.paper;
       for (const name of names) {
         state.filters[name] = {};
         for (const [key, values] of Object.entries(catalog[name].filters||{})) {
@@ -230,7 +235,14 @@
       reset.addEventListener('click',()=>{delete uploads[key];file.value='';description.textContent=hint;reset.hidden=true;update();renderSummary();});
       heading.append(label,reset);controls.append(select,file,description);body.append(preview,controls);section.append(heading,body);container.append(section);update();
     }
+    // The paper the PDF is made for. Cards are 2.5 × 3.5 inches on either; the sheet is centred on the page.
+    const section=element('section','asset-control'),heading=element('div','asset-heading'),label=element('label','','PDF paper');
+    const select=element('select');select.id='pdf-paper';label.htmlFor=select.id;
+    papers.forEach(name=>{const option=element('option','',name==='A4'?'A4 (210 × 297 mm)':'Letter (8.5 × 11 in)');option.value=name;select.append(option);});
+    select.value=state.paper;select.addEventListener('change',()=>{state.paper=select.value;persist();paperNote();});
+    heading.append(label);section.append(heading,select,element('p','help','Cards print at 2.5 × 3.5 inches on either paper.'));container.append(section);
   }
+  function paperNote(){const note=$('paper-note');if(note)note.textContent=`${state.paper} paper · 2.5 × 3.5 inch cards`;}
   function buildPayload(kind='Cards') {
     const payload={customAssets:{},selectedAssets:kind==='Backs'?{cardBack:state.assets.cardBack,emblem:state.assets.emblem}:{...state.assets}};
     for(const key of kind==='Backs'?['cardBack','emblem']:['background','watermark'])if(uploads[key])payload.customAssets[key]=uploads[key].data;
@@ -283,18 +295,20 @@
       frame.remove();
     }
   }
-  // The deck last made in this tab. Opening the viewer leaves this page (in the app, in the same view), and Back loads
-  // it afresh: the deck is shown again from here. Kept for this tab only (sessionStorage).
+  // The deck last made. Opening the viewer leaves this page (in the app, in the same view), and Back loads it afresh:
+  // the deck is shown again from here. The browser keeps it for this tab only (sessionStorage); the app keeps it across
+  // restarts (localStorage), since Android may close the app in the background and the user expects the deck back.
   const deckKey='ttrpg.lastDeck.v1';
+  const deckStore=(()=>{try{return config.platform==='android'?localStorage:sessionStorage;}catch(_){return null;}})();
   function showDeck(result,signature){
     $('result-panel').hidden=false;$('result-title').textContent=`${result.card_count.toLocaleString()} cards, ready to deal.`;
-    $('result-detail').textContent=`${result.item_count.toLocaleString()} entries · ${result.sheet_count.toLocaleString()} sheets · Letter paper`;
+    $('result-detail').textContent=`${result.item_count.toLocaleString()} entries · ${result.sheet_count.toLocaleString()} sheets`;
     $('preview-link').href=result.preview;$('summary-open').href=result.preview;$('result-types').replaceChildren();
     generatedSignature=signature;renderCategories(result);prefit(result);
   }
   async function generate(kind) {
     prefitRun++;
-    if(kind==='Cards')try{sessionStorage.removeItem(deckKey);}catch(_){}
+    if(kind==='Cards')try{deckStore.removeItem(deckKey);}catch(_){}
     if(generating)return;
     const payload=buildPayload(kind);if(kind==='Cards'&&!payload.datasets.length){setStatus('Select at least one content category.');return;}
     if(kind==='Cards')generatedSignature=null;
@@ -318,7 +332,7 @@
       if(kind==='Backs'){$('backs-panel').hidden=false;$('backs-preview-link').href=result.preview;activity('Card backs are ready.',{timeout:4000});}
       else {
         clearInterval(ticker);showDeck(result,JSON.stringify(payload));
-        try{sessionStorage.setItem(deckKey,JSON.stringify({result,signature:generatedSignature}));}catch(_){}
+        try{deckStore.setItem(deckKey,JSON.stringify({result,signature:generatedSignature}));}catch(_){}
         activity(`${result.card_count.toLocaleString()} cards ready · ${result.sheet_count.toLocaleString()} sheets`,{timeout:5000});
       }
       setStatus(kind==='Backs'?'Card backs are ready to preview or export.':'Your deck is ready. Preview it or save a complete PDF.');
@@ -332,7 +346,7 @@
     $('export-cards').disabled=true;$('export-backs').disabled=true;$('summary-export').disabled=true;
     activity('Preparing your PDF…',{busy:true});reveal('export-panel');
     try {
-      const job=await post('/export-pdf',{kind}),started=performance.now(),left=eta();
+      const job=await post('/export-pdf',{kind,paper:state.paper}),started=performance.now(),left=eta();
       if(config.platform==='android'&&window.AndroidUI?.beginExport)window.AndroidUI.beginExport(job.id);
       let result;
       do {
@@ -347,7 +361,7 @@
         activity(result.phase==='assembling'?'Finishing your PDF…':total?`Exporting PDF… ${complete} / ${total}${seconds===null?'':' · '+timeLeft(seconds)}`:'Preparing your PDF…',{busy:true});
       } while(result.state!=='complete');
       if(result.total_sheets)learn('secondsPerSheet',(performance.now()-started)/1000,result.total_sheets);
-      pdfResult=result;$('export-heading').textContent='Your PDF is ready.';$('export-message').textContent=`One complete PDF · ${(result.bytes/1000000).toFixed(1)} MB · Print at 100% on Letter paper.`;
+      pdfResult=result;$('export-heading').textContent='Your PDF is ready.';$('export-message').textContent=`One complete PDF · ${(result.bytes/1000000).toFixed(1)} MB · Print at 100% on ${state.paper} paper.`;
       $('pdf-download').href=result.download;$('pdf-download').download=result.download.split('/').pop();$('pdf-download').hidden=false;
       $('pdf-share').hidden=!(config.platform==='android'&&window.AndroidUI?.sharePdf);
       $('pdf-print').hidden=!(config.platform==='android'&&window.AndroidUI?.printPdf);
@@ -371,7 +385,11 @@
   window.WorkbenchTools={buildPayload,getSelection:()=>JSON.parse(JSON.stringify(state)),timeLeft,eta,learn,rate};
   if(config.platform==='android')document.querySelectorAll('a[target="_blank"]').forEach(link=>link.removeAttribute('target'));
   if(config.pdfExport===false){$('export-cards').hidden=true;$('export-backs').hidden=true;}
-  renderLibrary();renderFilters();renderAppearance();
-  try{const last=JSON.parse(sessionStorage.getItem(deckKey)||'null');if(last&&last.result&&last.result.preview){showDeck(last.result,last.signature);setStatus('Your deck is ready. Preview it or save a complete PDF.');}}catch(_){}
+  renderLibrary();renderFilters();renderAppearance();paperNote();
   renderSummary();
+  // Shown again only while its sheets are still there, and only if no new deck was started meanwhile.
+  try{const last=JSON.parse(deckStore.getItem(deckKey)||'null');if(last&&last.result&&last.result.preview)fetch(last.result.preview,{method:'HEAD'}).then(response=>{
+    if(!response.ok){deckStore.removeItem(deckKey);return;}
+    if(generating||generatedSignature!==null)return;
+    showDeck(last.result,last.signature);setStatus('Your deck is ready. Preview it or save a complete PDF.');renderSummary();}).catch(()=>{});}catch(_){}
 })();

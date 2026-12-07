@@ -6,7 +6,7 @@ version with nothing of its own into it; a version that is unique (mechanics or 
 a card of its own beside it. No names are listed: everything is read from the library itself.
 
 The versions of one name (one kind, one class, one deck), newest leading:
-- A version 5etools marks as reprinted (reprintedAs) is gone; so is a plain copy of one.
+- A version the data marks as reprinted (reprintedAs) is gone; so is a plain copy of one.
 - A version from a 2024 core book leads, then the newest printing (books.json and adventures.json date each book).
   A setting book's own version (one that neither copies nor is the reprint of another) leads only where no general
   book prints the name: World of Warcraft's Goblin stands beside the MPMM Goblin, never in its place.

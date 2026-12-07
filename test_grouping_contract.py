@@ -172,7 +172,7 @@ class GroupingContractTest(unittest.TestCase):
         # slice made from its share (slice_items), so Android's slices stop each reading the whole category; each entry
         # is rendered once for both text checks, and split items copy no entries that are replaced anyway. Every
         # full-library category is byte for byte as before, whole and sliced (output/slice-reads/exact.py).
-        # Changed on 2026-12-01 (asked for by the user) for the World of Warcraft classes (5etools v2.41): a class's or
+        # Changed on 2026-12-01 (asked for by the user) for the World of Warcraft classes (data v2.41): a class's or
         # subclass's features are looked up by the class (and subclass) their reference names, not only its own (the
         # Demon Hunter is built on the 2024 Ranger); a subclass is known by its class too and a class never collides with
         # a subclass (entry_key: the Demon Hunter's subclass is named Demon Hunter); a reskin (reskinOf) is a class of

@@ -78,7 +78,7 @@ class ReviewFixesTest(unittest.TestCase):
                 root = str(Path(temp, 'data'))
                 with patch.object(launcher, 'GENERATORS_DIR', temp), patch.object(launcher, 'DATA_DIR', root), patch.object(launcher, 'sync_prerelease_content'), patch.object(launcher, 'get_git_cmd', return_value=None):
                     self.assertTrue(launcher.extract_zip_data(stream.getvalue())[0])
-                self.assertTrue(data_paths._has_5etools_shape(root))
+                self.assertTrue(data_paths._has_library_shape(root))
 
     def test_zip_with_corrupt_dataset_json_preserves_previous_install(self):
         with tempfile.TemporaryDirectory() as temp:

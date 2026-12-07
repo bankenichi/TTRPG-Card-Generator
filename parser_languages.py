@@ -7,7 +7,7 @@ from parser_utils import (
 
 # ---------------------------------------------------------------------------
 # LANGUAGE-SPECIFIC TYPE NORMALIZATION
-# Maps raw 5etools type values to the two canonical display values used by
+# Maps raw type values to the two canonical display values used by
 # the filter UI.  Registered into NORMALIZE_TYPE_HOOKS so normalize_item
 # in card_engine.py never needs to know about this.
 # ---------------------------------------------------------------------------

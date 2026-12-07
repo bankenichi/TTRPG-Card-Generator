@@ -46,7 +46,7 @@ def _find(entries, name, source, depth=0):
 
 
 def _magic_variant(data_dir, name):
-    """A magic item 5etools builds from a generic variant rather than lists (+1 Shield from "+1 Shield", Dragon Slayer
+    """A magic item the data builds from a generic variant rather than lists (+1 Shield from "+1 Shield", Dragon Slayer
     Longsword from "Dragon Slayer", Mithral Chain Mail from "Mithral Armor"): the variant's text, its values filled in.
     The 2024 printing (XDMG) is preferred to the 2014 one."""
     variants = _entries_in(os.path.join(data_dir, 'magicvariants.json'), ('magicvariant',))
